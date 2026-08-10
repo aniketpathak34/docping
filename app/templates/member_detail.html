@@ -1,0 +1,465 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content_header %}
+<div class="row align-items-center g-2">
+  <div class="col">
+    <div class="page-pretitle">
+      <a href="/admin/connectors" class="text-reset">EHR Connectors</a>
+      <span class="mx-1 text-secondary">/</span>
+      <a href="/admin/connectors/{{ conn.id }}" class="text-reset">{{ conn.label or vendor }}</a>
+    </div>
+    <h2 class="page-title mt-1">
+      {{ member.name }}
+      <span class="zb-pill zb-pill-{{ 'prod' if ctx.env == 'production' else 'sandbox' }} ms-2"
+            title="Inherited from the connector — credentials only authenticate in one environment">
+        {{ ctx.env }}
+      </span>
+    </h2>
+    <div class="text-secondary" style="font-size:.85rem">
+      {{ org.name }} <span class="mx-1">·</span> {{ vendor }} <span class="mx-1">·</span> {{ ctx.app_type }}
+    </div>
+  </div>
+
+  {# The health badge sits WITH the button that produces it. #}
+  <div class="col-auto">
+    <div class="zb-actions">
+      <span class="zb-health" id="statusChip">
+        <span class="zb-dot" id="dot"
+              style="background:{% if member.is_healthy %}#12b76a{% elif member.is_healthy is not none %}#f04438{% else %}#98a2b3{% endif %}"></span>
+        <span id="statusText">
+          {%- if member.is_healthy %}Healthy
+          {%- elif member.is_healthy is not none %}Failing
+          {%- else %}Not checked{% endif -%}
+        </span>
+        <span id="statusTime" class="zb-health-time">
+          {%- if member.health_checked_at %}{{ member.health_checked_at.strftime('%b %d, %H:%M') }}{% endif -%}
+        </span>
+      </span>
+      <button id="validate" class="btn btn-primary" onclick="validate()">Validate connection</button>
+      <form method="POST" action="/admin/connectors/{{ conn.id }}/members/{{ member.id }}/delete"
+            onsubmit="return confirm('Remove member {{ member.name }}?')" class="d-inline">
+        <button class="zb-remove">Remove</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<style>
+  /* sqladmin's shell wraps this page's content block in `.row.row-deck`, and
+     Tabler makes every column inside it a FLEX ROW:
+         .row-deck > [class*=col-] { display:flex; align-items:stretch }
+         .row-deck > [class*=col-] .card { flex:1 1 auto }
+     The second rule only matches `.card`, so our `.zb-card` blocks were laid
+     out side by side AND sized to their content — a narrow metadata column
+     with dead space beside it. Reassert column stacking and full width here
+     rather than renaming everything to `.card` and inheriting its padding. */
+  .zb-page { display:flex; flex-direction:column; gap:1rem;
+             width:100%; min-width:0; }
+  .zb-page > .zb-card { width:100%; min-width:0; }
+
+  .zb-card { border:1px solid #e5e7eb; border-radius:.6rem; background:#fff;
+             box-shadow:0 1px 2px rgba(16,24,40,.05); }
+  .zb-card-head { display:flex; align-items:center; justify-content:space-between;
+                  gap:.75rem; padding:.7rem 1.1rem; border-bottom:1px solid #f1f3f5; }
+  .zb-card-title { font-size:.9rem; font-weight:600; margin:0; color:#111827; }
+
+  /* ── Zone 1: metadata spread horizontally, one line per value ──────── */
+  .zb-meta { display:grid; gap:1rem 2rem; padding:1.1rem;
+             grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); }
+  .zb-k { font-size:.66rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase;
+          color:#6b7280; margin-bottom:.25rem; white-space:nowrap; }
+  .zb-v { font-size:.875rem; color:#111827; font-weight:500;
+          display:flex; align-items:center; gap:.35rem; min-width:0; }
+  /* Long values stay on ONE line and ellipsis, rather than wrapping to four. */
+  .zb-v .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .zb-mono .t { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.78rem; }
+  .zb-copy { opacity:0; border:0; background:transparent; cursor:pointer; padding:.15rem;
+             color:#98a2b3; border-radius:.25rem; line-height:0; flex:0 0 auto;
+             transition:opacity .12s ease,background .12s ease,color .12s ease; }
+  .zb-v:hover .zb-copy, .zb-copy:focus { opacity:1; }
+  .zb-copy:hover { background:#f3f4f6; color:#111827; }
+  .zb-copy svg { width:13px; height:13px; }
+
+  .zb-pill { display:inline-block; padding:.12rem .5rem; border-radius:999px;
+             font-size:.7rem; font-weight:600; vertical-align:middle; }
+  .zb-pill-ok      { background:#ecfdf3; color:#067647; border:1px solid #abefc6; }
+  .zb-pill-warn    { background:#fffaeb; color:#b54708; border:1px solid #fedf89; }
+  .zb-pill-muted   { background:#f9fafb; color:#475467; border:1px solid #e4e7ec; }
+  .zb-pill-sandbox { background:#eef4ff; color:#3538cd; border:1px solid #c7d7fe; }
+  .zb-pill-prod    { background:#fef3f2; color:#b42318; border:1px solid #fecdca; }
+
+  /* Header action cluster. */
+  .zb-actions { display:flex; align-items:center; gap:.6rem; }
+  .zb-health { display:inline-flex; align-items:center; gap:.45rem; padding:.4rem .75rem;
+               border:1px solid #e5e7eb; border-radius:.5rem; background:#fff;
+               font-size:.82rem; font-weight:500; color:#344054; white-space:nowrap; }
+  .zb-health-time { color:#98a2b3; font-weight:400; font-size:.75rem; }
+  .zb-dot { width:.5rem; height:.5rem; border-radius:50%; background:#98a2b3; flex:0 0 auto; }
+  .zb-dot.pulse { animation:zbpulse 1s ease-in-out infinite; }
+  @keyframes zbpulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  /* Destructive, but quiet — it must not compete with the primary action. */
+  .zb-remove { border:0; background:transparent; color:#b42318; font-size:.82rem;
+               font-weight:500; padding:.4rem .6rem; border-radius:.4rem; cursor:pointer; }
+  .zb-remove:hover { background:#fef3f2; }
+
+  /* Check results — horizontal strip, revealed after a validate. */
+  .zb-strip { display:none; gap:1.75rem; align-items:flex-start; flex-wrap:wrap;
+              padding:.85rem 1.1rem; border-top:1px solid #f1f3f5; background:#fcfcfd; }
+  .zb-strip.on { display:flex; }
+  .zb-check { display:flex; gap:.5rem; align-items:flex-start; }
+  .zb-check-name { font-size:.82rem; font-weight:600; color:#111827; }
+  .zb-check-detail { font-size:.78rem; color:#667085; margin-top:.05rem; max-width:34rem; }
+
+  /* ── Zone 2: playground — controls left, terminal fills the rest ───── */
+  .zb-play { display:flex; align-items:stretch; min-height:30rem; }
+  .zb-controls { flex:0 0 340px; padding:1.1rem; border-right:1px solid #f1f3f5;
+                 display:flex; flex-direction:column; gap:.9rem; }
+  .zb-term { flex:1 1 auto; min-width:0; display:flex; flex-direction:column;
+             background:#0f1419; border-radius:0 0 .6rem 0; }
+  @media (max-width:991px) {
+    .zb-play { flex-direction:column; }
+    .zb-controls { flex:1 1 auto; border-right:0; border-bottom:1px solid #f1f3f5; }
+    .zb-term { border-radius:0 0 .6rem .6rem; min-height:22rem; }
+  }
+  .zb-term-head { display:flex; align-items:center; justify-content:space-between;
+                  gap:.5rem; padding:.5rem .85rem; border-bottom:1px solid #1f2933; }
+  .zb-out { margin:0; padding:1rem; color:#c9d1d9; flex:1 1 auto; overflow:auto;
+            font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.78rem;
+            line-height:1.55; white-space:pre-wrap; word-break:break-word; }
+  .zb-tool { border:0; background:transparent; color:#8b949e; cursor:pointer;
+             font-size:.72rem; padding:.2rem .45rem; border-radius:.25rem; }
+  .zb-tool:hover { background:#1f2933; color:#e6edf3; }
+  .zb-tool[disabled] { opacity:.4; cursor:default; }
+  .zb-respill { font-size:.72rem; font-weight:600; padding:.12rem .45rem; border-radius:.25rem;
+                background:#1f2933; color:#8b949e; }
+  .form-label-sm { font-size:.68rem; font-weight:600; letter-spacing:.04em;
+                   text-transform:uppercase; color:#6b7280; margin-bottom:.25rem; }
+  .j-key{color:#7ee787} .j-str{color:#a5d6ff} .j-num{color:#f0883e}
+  .j-bool{color:#d2a8ff} .j-null{color:#8b949e}
+</style>
+
+{% set copy_icon %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+  stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/>
+  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>{% endset %}
+
+<div class="col-12 w-100 zb-page">
+
+  {# ── ZONE 1: configuration, full width, horizontal ─────────────────── #}
+  <div class="zb-card">
+    <div class="zb-meta">
+      <div>
+        <div class="zb-k">Member ID</div>
+        <div class="zb-v zb-mono">
+          <span class="t" title="{{ member.id }}">{{ member.id }}</span>
+          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ member.id }}')">{{ copy_icon }}</button>
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">Organization</div>
+        <div class="zb-v"><span class="t">{{ org.name }}</span></div>
+      </div>
+      <div>
+        <div class="zb-k">Connector</div>
+        <div class="zb-v">
+          <span class="t"><a href="/admin/connectors/{{ conn.id }}">{{ conn.label or vendor }}</a></span>
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">EHR</div>
+        <div class="zb-v">
+          <span class="t">{{ ctx.ehr }} <span class="text-secondary">· {{ ctx.app_type }}</span></span>
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">Environment</div>
+        <div class="zb-v">
+          <span class="zb-pill zb-pill-{{ 'prod' if ctx.env == 'production' else 'sandbox' }}">{{ ctx.env }}</span>
+          <span class="text-secondary" style="font-size:.72rem">from connector</span>
+        </div>
+      </div>
+
+      {% for k, v in member.config.items() %}
+      <div>
+        <div class="zb-k">{{ k.replace('_', ' ') }}</div>
+        <div class="zb-v zb-mono">
+          <span class="t" title="{{ v }}">{{ v }}</span>
+          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ v }}')">{{ copy_icon }}</button>
+        </div>
+      </div>
+      {% endfor %}
+
+      <div>
+        <div class="zb-k">Base URL</div>
+        <div class="zb-v zb-mono">
+          <span class="t" title="{{ ctx.base_url }}">{{ ctx.base_url or '—' }}</span>
+          {% if ctx.base_url %}
+          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ ctx.base_url }}')">{{ copy_icon }}</button>
+          {% endif %}
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">Token URL</div>
+        <div class="zb-v zb-mono">
+          <span class="t" title="{{ ctx.auth_url }}">{{ ctx.auth_url or '—' }}</span>
+          {% if ctx.auth_url %}
+          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ ctx.auth_url }}')">{{ copy_icon }}</button>
+          {% endif %}
+        </div>
+      </div>
+
+      <div>
+        <div class="zb-k">Endpoints</div>
+        <div class="zb-v">
+          <span class="zb-pill zb-pill-{{ 'warn' if source == 'override' else 'ok' }}">
+            {{ 'host override' if source == 'override' else 'constants.py' }}
+          </span>
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">Credentials</div>
+        <div class="zb-v">
+          {% if has_credentials %}<span class="zb-pill zb-pill-ok">configured</span>
+          {% else %}<span class="zb-pill zb-pill-muted">none needed</span>{% endif %}
+        </div>
+      </div>
+      <div>
+        <div class="zb-k">is_healthy</div>
+        <div class="zb-v">
+          <span class="zb-mono me-1" id="flagValue">
+            {%- if member.is_healthy is none -%}null
+            {%- elif member.is_healthy -%}true
+            {%- else -%}false{%- endif -%}
+          </span>
+          <span id="flagPill"
+                class="zb-pill zb-pill-{{ 'ok' if member.is_healthy else ('warn' if member.is_healthy is not none else 'muted') }}">
+            {% if member.is_healthy is none %}never validated
+            {% elif member.is_healthy %}healthy{% else %}unhealthy{% endif %}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="zb-strip{% if member.health_message %} on{% endif %}" id="vstrip">
+      {% if member.health_message %}
+      <div class="zb-check">
+        <span class="zb-dot mt-1" style="background:#f04438"></span>
+        <div>
+          <div class="zb-check-name">Last check failed</div>
+          <div class="zb-check-detail">{{ member.health_message }}</div>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {# ── ZONE 2: playground, fills the remaining width ─────────────────── #}
+  <div class="zb-card">
+    <div class="zb-card-head">
+      <h3 class="zb-card-title">Try it out</h3>
+      <div class="d-flex align-items-center gap-2">
+        {% if samples %}<span class="zb-pill zb-pill-sandbox">sandbox data</span>{% endif %}
+        <span class="text-secondary" style="font-size:.78rem">runs the real connector</span>
+      </div>
+    </div>
+
+    {% if not ops %}
+    <div class="p-4 text-secondary">This connector implements no readable operations yet.</div>
+    {% else %}
+    <div class="zb-play">
+      <div class="zb-controls">
+        <div>
+          <div class="form-label-sm">Operation</div>
+          <select id="op" class="form-select" onchange="renderInputs()">
+            {% for o in ops %}
+            <option value="{{ o.key }}" data-inputs="{{ o.inputs|join(',') }}"
+                    data-path="{{ o.path }}">{{ o.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div id="inputs" class="d-flex flex-column gap-3"></div>
+        <div class="d-flex gap-2 mt-auto pt-2">
+          <button class="btn btn-primary flex-fill" onclick="run()">Run query</button>
+          <button class="btn btn-outline-secondary" onclick="copyCurl(this)">cURL</button>
+        </div>
+      </div>
+
+      <div class="zb-term">
+        <div class="zb-term-head">
+          <div class="d-flex align-items-center gap-2">
+            <span id="respill" class="zb-respill">idle</span>
+            <span id="restime" style="color:#8b949e;font-size:.72rem"></span>
+          </div>
+          <div class="d-flex align-items-center gap-1">
+            <button class="zb-tool" id="btnCopy" onclick="copyOut(this)" disabled>Copy</button>
+            <button class="zb-tool" id="btnDl" onclick="download()" disabled>Download JSON</button>
+            <button class="zb-tool" onclick="expand(this)">Expand</button>
+          </div>
+        </div>
+        <pre id="out" class="zb-out"><span class="j-null">// Choose an operation and press Run query.</span></pre>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+const CID = "{{ conn.id }}", MID = "{{ member.id }}";
+const LABELS = {patient_id:"Patient ID", last_name:"Last name",
+                first_name:"First name", dob:"DOB (YYYY-MM-DD)"};
+const SAMPLE_IDS = {{ (samples.get("patient_ids") or []) | tojson }};
+const SAMPLE_SEARCH = {{ (samples.get("patient_search") or {}) | tojson }};
+let lastPayload = null;
+
+function cp(btn, text) {
+  navigator.clipboard.writeText(text);
+  const html = btn.innerHTML;
+  btn.textContent = "✓"; btn.style.opacity = 1; btn.style.color = "#12b76a";
+  setTimeout(() => { btn.innerHTML = html; btn.style.opacity = ""; btn.style.color = ""; }, 1100);
+}
+
+function esc(s) {
+  // Quotes matter too: esc() is used inside HTML attributes
+  // (value="${esc(v)}"), where a bare " would break out of the attribute.
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+                  .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function hl(obj) {
+  // Angle brackets only here: the tokeniser below keys off real quote
+  // characters, so those must survive. A patient named "<script>" still
+  // renders as text because < and > are already neutralised.
+  const json = JSON.stringify(obj, null, 2)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return json.replace(
+    /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+    m => {
+      let cls = "j-num";
+      if (/^"/.test(m)) cls = /:$/.test(m) ? "j-key" : "j-str";
+      else if (/true|false/.test(m)) cls = "j-bool";
+      else if (/null/.test(m)) cls = "j-null";
+      return `<span class="${cls}">${m}</span>`;
+    });
+}
+
+async function validate() {
+  const btn = document.getElementById("validate");
+  const dot = document.getElementById("dot"), strip = document.getElementById("vstrip");
+  btn.disabled = true; btn.textContent = "Checking…";
+  dot.style.background = "#f79009"; dot.classList.add("pulse");
+  document.getElementById("statusText").textContent = "Checking";
+  document.getElementById("statusTime").textContent = "";
+  try {
+    const r = await fetch(`/admin/connectors/${CID}/members/${MID}/validate`, {method:"POST"});
+    const d = await r.json();
+    dot.classList.remove("pulse");
+    dot.style.background = d.ok ? "#12b76a" : "#f04438";
+    document.getElementById("statusText").textContent = d.ok ? "Healthy" : "Failing";
+    document.getElementById("statusTime").textContent = (d.duration_ms ?? "?") + " ms";
+
+    strip.classList.add("on");
+    strip.innerHTML = (d.steps || []).map(s => `
+      <div class="zb-check">
+        <span class="zb-dot mt-1" style="background:${s.ok ? "#12b76a" : "#f04438"}"></span>
+        <div>
+          <div class="zb-check-name">${esc(s.name)}
+            <span class="zb-pill zb-pill-${s.ok ? "ok" : "warn"} ms-1">${s.ok ? "pass" : "fail"}</span>
+          </div>
+          <div class="zb-check-detail">${esc(s.detail || "")}</div>
+        </div>
+      </div>`).join("") +
+      `<div class="zb-check"><div><div class="zb-check-detail">${esc(d.message || "")}</div></div></div>`;
+
+    // Keep the persisted flag on screen in sync with what was just written.
+    const fv = document.getElementById("flagValue"), fp = document.getElementById("flagPill");
+    if (fv) fv.textContent = String(d.is_healthy);
+    if (fp) {
+      fp.textContent = d.is_healthy ? "healthy" : "unhealthy";
+      fp.className = "zb-pill zb-pill-" + (d.is_healthy ? "ok" : "warn");
+    }
+  } catch (e) {
+    dot.classList.remove("pulse"); dot.style.background = "#f04438";
+    document.getElementById("statusText").textContent = "Failing";
+  }
+  btn.disabled = false; btn.textContent = "Validate connection";
+}
+
+function renderInputs() {
+  const sel = document.getElementById("op");
+  const names = (sel.selectedOptions[0].dataset.inputs || "").split(",").filter(Boolean);
+  document.getElementById("inputs").innerHTML = names.map(n => {
+    const label = `<div class="form-label-sm">${LABELS[n] || n}</div>`;
+    // A known set of ids beats free text: no typos, and every option
+    // actually resolves in this sandbox.
+    if (n === "patient_id" && SAMPLE_IDS.length) {
+      return `<div>${label}<select id="in-${n}" class="form-select">
+        ${SAMPLE_IDS.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("")}
+      </select></div>`;
+    }
+    const val = SAMPLE_SEARCH[n] ? ` value="${esc(SAMPLE_SEARCH[n])}"` : "";
+    return `<div>${label}<input id="in-${n}" class="form-control"${val}></div>`;
+  }).join("");
+}
+
+function values() {
+  const sel = document.getElementById("op");
+  const names = (sel.selectedOptions[0].dataset.inputs || "").split(",").filter(Boolean);
+  const out = {};
+  names.forEach(n => { const el = document.getElementById("in-" + n); if (el && el.value) out[n] = el.value; });
+  return out;
+}
+
+async function run() {
+  const out = document.getElementById("out");
+  const pill = document.getElementById("respill"), time = document.getElementById("restime");
+  pill.textContent = "running"; pill.style.color = "#e3b341"; pill.style.background = "#1f2933";
+  time.textContent = ""; out.textContent = "…";
+  const body = new URLSearchParams({op: document.getElementById("op").value, ...values()});
+  try {
+    const r = await fetch(`/admin/connectors/${CID}/members/${MID}/tryout`, {method:"POST", body});
+    const d = await r.json();
+    lastPayload = d.ok ? d.data : d.error;
+    pill.textContent = d.ok ? "200 OK" : String(d.status);
+    pill.style.background = d.ok ? "#0b2e1c" : "#3b1418";
+    pill.style.color = d.ok ? "#7ee787" : "#ff7b72";
+    time.textContent = (d.duration_ms ?? "?") + " ms";
+    out.innerHTML = hl(lastPayload);
+    document.getElementById("btnCopy").disabled = false;
+    document.getElementById("btnDl").disabled = false;
+  } catch (e) {
+    pill.textContent = "error"; pill.style.color = "#ff7b72";
+    out.textContent = String(e);
+  }
+}
+
+function copyOut(btn) {
+  navigator.clipboard.writeText(JSON.stringify(lastPayload, null, 2));
+  btn.textContent = "copied"; setTimeout(() => btn.textContent = "Copy", 1200);
+}
+function download() {
+  const blob = new Blob([JSON.stringify(lastPayload, null, 2)], {type:"application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${document.getElementById("op").value}-${MID.slice(0,8)}.json`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+function copyCurl(btn) {
+  const sel = document.getElementById("op");
+  let path = sel.selectedOptions[0].dataset.path
+      .replace("{member_id}", MID).replace("{patient_id}", values().patient_id || "PATIENT_ID");
+  const q = Object.entries(values()).filter(([k]) => k !== "patient_id")
+              .map(([k,v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  if (q) path += "?" + q;
+  navigator.clipboard.writeText(`curl -H "X-API-Key: $ZK" "${location.origin}${path}"`);
+  btn.textContent = "copied"; setTimeout(() => btn.textContent = "cURL", 1200);
+}
+function expand(btn) {
+  const play = document.querySelector(".zb-play");
+  const tall = play.style.minHeight === "46rem";
+  play.style.minHeight = tall ? "" : "46rem";
+  btn.textContent = tall ? "Expand" : "Collapse";
+}
+
+renderInputs();
+</script>
+{% endblock %}

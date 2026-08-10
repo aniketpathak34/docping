@@ -1,0 +1,100 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content_header %}
+<div class="row align-items-center">
+  <div class="col">
+    <div class="page-pretitle">Setup</div>
+    <h2 class="page-title">EHR Connectors</h2>
+  </div>
+  <div class="col-auto">
+    <a href="/admin/connectors/new" class="btn btn-primary">
+      <i class="fa fa-plus me-2"></i> New connector
+    </a>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="col-12 d-block w-100">
+
+  {% if deleted %}<div class="alert alert-success">Connector deleted.</div>{% endif %}
+
+  {% if not connections %}
+  <div class="card">
+    <div class="card-body">
+      <div class="empty">
+        <div class="empty-title">No connectors yet</div>
+        <p class="empty-subtitle text-muted">
+          A connector holds one EHR application's credentials. Members (practices)
+          are added inside it.
+        </p>
+        <div class="empty-action">
+          {% if org_count %}
+          <a href="/admin/connectors/new" class="btn btn-primary">
+            <i class="fa fa-plus me-2"></i> New connector
+          </a>
+          {% else %}
+          <a href="/admin/organization/create" class="btn btn-primary">Create an organization first</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% else %}
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead>
+          <tr>
+            <th>Connector</th>
+            <th>Organization</th>
+            <th>EHR</th>
+            <th class="text-center">Members</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in connections %}
+          <tr>
+            <td>
+              <a href="/admin/connectors/{{ c.id }}" class="text-reset">
+                <strong>{{ c.label or c.ehr }}</strong>
+              </a>
+              <div class="text-secondary font-monospace" style="font-size:.72rem">{{ c.id }}</div>
+            </td>
+            <td>{{ c.organization.name }}</td>
+            <td>
+              {{ c.ehr }}
+              <div class="text-secondary">{{ c.app_type }}</div>
+            </td>
+            <td>
+              <span class="badge bg-{{ 'red' if c.env == 'production' else 'azure' }}-lt">
+                {{ c.env }}
+              </span>
+            </td>
+            <td class="text-center">
+              {% if c.members %}
+              <span class="badge bg-green-lt">{{ c.members|length }}</span>
+              {% else %}
+              <span class="badge bg-orange-lt">0</span>
+              {% endif %}
+            </td>
+            <td class="w-1">
+              <a href="/admin/connectors/{{ c.id }}" class="btn btn-sm">Open</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="text-secondary mt-3 mb-0" style="font-size:.85rem">
+    Several connectors for the same EHR are fine — a separate vendor app per
+    business line is normal. Only re-registering identical credentials is rejected.
+  </p>
+  {% endif %}
+
+</div>
+{% endblock %}

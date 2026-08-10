@@ -1,0 +1,14 @@
+# ZBridge — deliberately small. Every line here is load-bearing.
+fastapi~=0.115.0            # async web framework + OpenAPI for free
+uvicorn[standard]~=0.34.0   # ASGI server
+pydantic~=2.10.0            # validation, the canonical models
+pydantic-settings~=2.7.0    # env config, validated at boot
+httpx~=0.28.0               # the ONE async http client (pooled, HTTP/2)
+orjson~=3.10.0              # fast json
+redis~=5.2.0                # token cache, config cache, locks, breakers
+sqlalchemy[asyncio]~=2.0.36 # control plane only — never on the hot path
+asyncpg~=0.30.0             # postgres driver
+sqladmin~=0.20.0            # admin UI, ~zero code
+itsdangerous~=2.2.0         # sqladmin session signing
+structlog~=24.4.0           # structured logs, no PHI
+cryptography~=44.0.0        # encrypt connection secrets at rest

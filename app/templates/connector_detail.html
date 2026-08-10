@@ -1,0 +1,213 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content_header %}
+<div class="row align-items-center">
+  <div class="col">
+    <div class="page-pretitle">
+      <a href="/admin/connectors" class="text-reset">EHR Connectors</a>
+    </div>
+    <h2 class="page-title">{{ conn.label or vendor }}</h2>
+    <div class="text-secondary mt-1">
+      {{ conn.organization.name }} · {{ vendor }} · {{ conn.app_type }}
+      <span class="badge bg-{{ 'red' if env == 'production' else 'azure' }}-lt ms-1">{{ env }}</span>
+    </div>
+  </div>
+  <div class="col-auto">
+    <form method="POST" action="/admin/connectors/{{ conn.id }}/delete"
+          onsubmit="return confirm('Delete this connector and all its members?')">
+      <button class="btn btn-outline-danger">Delete connector</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="col-12 d-block w-100">
+
+  {% if created %}<div class="alert alert-success">Connector created. Add its members below.</div>{% endif %}
+  {% if added %}
+  <div class="alert alert-success">
+    Member created — id <code>{{ added }}</code>. That is what callers send on every request.
+  </div>
+  {% endif %}
+  {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+  <div class="row row-cards">
+
+    {# ── members ─────────────────────────────────────────────────────── #}
+    <div class="col-12 col-xl-8">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Members</h3>
+          <div class="card-actions text-secondary" style="font-size:.85rem">
+            {{ members|length }} practice{{ '' if members|length == 1 else 's' }} ·
+            shared credentials · one OAuth token
+          </div>
+        </div>
+
+        {% if members %}
+        <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead>
+              <tr>
+                <th class="w-1"></th>
+                <th>Member</th>
+                <th>Member ID</th>
+                <th>Identifiers</th>
+                <th class="w-1"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for m in members %}
+              <tr>
+                <td>
+                  {# null = never validated, so grey rather than a false claim #}
+                  <span title="{% if m.is_healthy %}healthy{% elif m.is_healthy is not none %}unhealthy — {{ m.health_message }}{% else %}never validated{% endif %}"
+                        style="display:inline-block;width:.5rem;height:.5rem;border-radius:50%;
+                               background:{% if m.is_healthy %}#12b76a{% elif m.is_healthy is not none %}#f04438{% else %}#d0d5dd{% endif %}"></span>
+                </td>
+                <td>
+                  <a href="/admin/connectors/{{ conn.id }}/members/{{ m.id }}" class="text-reset">
+                    <strong>{{ m.name }}</strong>
+                  </a>
+                </td>
+                <td>
+                  <span class="font-monospace text-secondary" style="font-size:.75rem">{{ m.id }}</span>
+                  <button type="button" class="btn btn-sm btn-ghost-secondary ms-1 py-0"
+                          onclick="navigator.clipboard.writeText('{{ m.id }}');
+                                   this.textContent='copied';
+                                   setTimeout(()=>this.textContent='copy',1200)">copy</button>
+                </td>
+                <td>
+                  {% for k, v in m.config.items() %}
+                  <span class="badge bg-azure-lt">{{ k }} = {{ v }}</span>
+                  {% else %}
+                  <span class="text-secondary">—</span>
+                  {% endfor %}
+                </td>
+                <td>
+                  <div class="btn-list flex-nowrap">
+                    <a href="/admin/connectors/{{ conn.id }}/members/{{ m.id }}"
+                       class="btn btn-sm">Open</a>
+                    <form method="POST"
+                          action="/admin/connectors/{{ conn.id }}/members/{{ m.id }}/delete"
+                          onsubmit="return confirm('Remove member {{ m.name }}?')">
+                      <button class="btn btn-sm btn-ghost-danger">Remove</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="card-body">
+          <div class="empty">
+            <div class="empty-title">No members yet</div>
+            <p class="empty-subtitle text-secondary">
+              Every API call names a member id, so add at least one.
+            </p>
+          </div>
+        </div>
+        {% endif %}
+
+        {# inline add — no separate page #}
+        <div class="card-footer">
+          <form method="POST" action="/admin/connectors/{{ conn.id }}/members">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-5">
+                <label class="form-label required mb-1">Member name</label>
+                <input type="text" name="name" class="form-control" required
+                       placeholder="Downtown Clinic">
+              </div>
+              {% for f in fields %}
+              <div class="col-md-4">
+                <label class="form-label {% if f.required %}required{% endif %} mb-1">{{ f.label }}</label>
+                <input type="{{ f.input | default('text') }}" name="{{ f.name }}"
+                       class="form-control" placeholder="{{ f.placeholder | default('') }}"
+                       {% if f.required %}required{% endif %}>
+              </div>
+              {% endfor %}
+              <div class="col-md-3">
+                <button type="submit" class="btn btn-primary w-100">Add member</button>
+              </div>
+            </div>
+            <div class="text-secondary mt-2" style="font-size:.82rem">
+              {% for f in fields %}{{ f.help }} {% endfor %}
+              No credentials — they come from this connector. The member id is generated.
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    {# ── reference ───────────────────────────────────────────────────── #}
+    <div class="col-12 col-xl-4">
+      <div class="card mb-3">
+        <div class="card-header">
+          <h3 class="card-title">Connector</h3>
+        </div>
+        <div class="card-body">
+          <dl class="datagrid">
+            <div class="datagrid-item">
+              <div class="datagrid-title">Environment</div>
+              <div class="datagrid-content">
+                <span class="badge bg-{{ 'red' if env == 'production' else 'azure' }}-lt">{{ env }}</span>
+              </div>
+            </div>
+            <div class="datagrid-item">
+              <div class="datagrid-title">Connector ID</div>
+              <div class="datagrid-content font-monospace" style="font-size:.72rem">{{ conn.id }}</div>
+            </div>
+            <div class="datagrid-item">
+              <div class="datagrid-title">Base URL</div>
+              <div class="datagrid-content font-monospace" style="font-size:.75rem">{{ base_url or '—' }}</div>
+            </div>
+            <div class="datagrid-item">
+              <div class="datagrid-title">Token URL</div>
+              <div class="datagrid-content font-monospace" style="font-size:.75rem">{{ auth_url or '—' }}</div>
+            </div>
+            <div class="datagrid-item">
+              <div class="datagrid-title">Endpoints</div>
+              <div class="datagrid-content">
+                <span class="badge bg-{{ 'orange' if source == 'override' else 'green' }}-lt">
+                  {{ 'host override' if source == 'override' else 'from constants.py' }}
+                </span>
+              </div>
+            </div>
+            <div class="datagrid-item">
+              <div class="datagrid-title">Credentials</div>
+              <div class="datagrid-content">
+                {% if has_credentials %}
+                <span class="badge bg-green-lt">configured</span>
+                {% else %}
+                <span class="badge bg-secondary-lt">none needed</span>
+                {% endif %}
+              </div>
+            </div>
+          </dl>
+          {% if has_credentials %}
+          <div class="text-secondary mt-2" style="font-size:.82rem">
+            Encrypted at rest, never displayed. Shared by all {{ members|length }}
+            member{{ '' if members|length == 1 else 's' }} and by one cached OAuth token.
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Calling it</h3></div>
+        <div class="card-body">
+          <pre class="mb-0 p-2 bg-dark-lt rounded" style="white-space:pre-wrap;font-size:.72rem">GET /v1/members/{% if members %}{{ members[0].id }}{% else %}{member_id}{% endif %}/patients/{id}</pre>
+          <div class="text-secondary mt-2" style="font-size:.82rem">
+            The member id is the only identifier a caller sends. EHR, credentials
+            and endpoints are all derived from it.
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

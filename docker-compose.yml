@@ -1,0 +1,79 @@
+name: zbridge
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    container_name: zbridge_api
+    env_file: .env
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Reload on save in dev. The image already has the code; this overlays it.
+    # Tests are mounted rather than baked in, so the shipped image stays lean.
+    volumes:
+      - ./app:/srv/app:ro
+      - ./tests:/srv/tests:ro
+      - ./pytest.ini:/srv/pytest.ini:ro
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # Stands in for athenahealth's preview sandbox. Speaks the real protocol.
+  # Delete this service and clear the connection's *_override columns to point
+  # at the live vendor — no application code changes.
+  athena-stub:
+    build: .
+    container_name: zbridge_athena_stub
+    volumes:
+      - ./stub:/srv/stub:ro
+    command: uvicorn stub.athena_stub:app --host 0.0.0.0 --port 9000
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: zbridge_postgres
+    environment:
+      POSTGRES_USER: zbridge
+      POSTGRES_PASSWORD: zbridge
+      POSTGRES_DB: zbridge
+    # Host 5432 may be taken; 5433 is for your psql client only.
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zbridge -d zbridge"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: zbridge_redis
+    # Host 6379 is taken by a local redis; 6380 avoids the clash.
+    ports:
+      - "6380:6379"
+    command: redis-server --save "" --appendonly no
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
