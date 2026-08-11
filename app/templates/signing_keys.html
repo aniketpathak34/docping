@@ -1,0 +1,199 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content_header %}
+<div class="row align-items-center">
+  <div class="col">
+    <div class="page-pretitle">Setup</div>
+    <h2 class="page-title">Signing Keys</h2>
+    <div class="text-secondary mt-1" style="font-size:.85rem">
+      For vendors that authorise by public key. Keys are generated automatically
+      when a connector is created — import one here only if you already have it.
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<style>
+  .zb-card { border:1px solid #e5e7eb; border-radius:.6rem; background:#fff;
+             box-shadow:0 1px 2px rgba(16,24,40,.05); }
+  .zb-card + .zb-card { margin-top:1rem; }
+  .zb-card-head { display:flex; align-items:center; justify-content:space-between;
+                  gap:.75rem; padding:.7rem 1.1rem; border-bottom:1px solid #f1f3f5; }
+  .zb-card-title { font-size:.9rem; font-weight:600; margin:0; color:#111827; }
+  .zb-page { display:flex; flex-direction:column; gap:1rem; width:100%; min-width:0; }
+  .zb-page > .zb-card { width:100%; min-width:0; }
+  .form-label-sm { font-size:.68rem; font-weight:600; letter-spacing:.04em;
+                   text-transform:uppercase; color:#6b7280; margin-bottom:.25rem; }
+  .zb-mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.75rem; }
+  .zb-sub { padding-left:1.6rem; position:relative; }
+  .zb-sub::before { content:"↳"; position:absolute; left:.5rem; color:#98a2b3; }
+  .zb-or { display:flex; align-items:center; gap:.75rem; color:#98a2b3;
+           font-size:.75rem; text-transform:uppercase; letter-spacing:.06em;
+           margin:.9rem 0; }
+  .zb-or::before, .zb-or::after { content:""; flex:1; height:1px; background:#e5e7eb; }
+</style>
+
+<div class="col-12 w-100 zb-page">
+
+  {% if ok %}<div class="alert alert-success">{{ ok }}</div>{% endif %}
+  {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+  {% if not rows %}
+  <div class="zb-card">
+    <div class="p-4">
+      <div class="empty">
+        <div class="empty-title">Nothing needs a signing key</div>
+        <p class="empty-subtitle text-secondary">
+          Only vendors that authorise by public key appear here — eClinicalWorks,
+          Epic, Cerner. Create one of those connectors and it will show up,
+          already keyed.
+        </p>
+        <div class="empty-action">
+          <a href="/admin/connectors/new" class="btn btn-primary">New connector</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% else %}
+  {# ── current state ─────────────────────────────────────────────────── #}
+  <div class="zb-card">
+    <div class="zb-card-head">
+      <h3 class="zb-card-title">Where keys live</h3>
+      <span class="text-secondary" style="font-size:.8rem">
+        published at <code>{{ base_url }}/all-known-jwks</code>
+      </span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead>
+          <tr>
+            <th>Level</th><th>Name</th><th>Organization</th>
+            <th>Key</th><th>Key ID</th><th class="w-1"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr>
+            <td>
+              {% if r.level == 'connector' %}
+              <span class="badge bg-azure-lt">connector</span>
+              {% else %}
+              <span class="badge bg-secondary-lt">member</span>
+              {% endif %}
+            </td>
+            <td class="{{ 'zb-sub' if r.level == 'member' }}">
+              <strong>{{ r.name }}</strong>
+              <div class="text-secondary" style="font-size:.75rem">{{ r.ehr }}</div>
+            </td>
+            <td>{{ r.org }}</td>
+            <td>
+              {% if r.has_key %}
+                <span class="badge bg-green-lt">{{ r.source or 'present' }}</span>
+                {% if r.rotating %}<span class="badge bg-orange-lt ms-1">2 published</span>{% endif %}
+              {% elif r.level == 'member' %}
+                <span class="text-secondary" style="font-size:.8rem">uses connector's</span>
+              {% else %}
+                <span class="badge bg-red-lt">missing</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.kid %}
+              <span class="zb-mono text-secondary">{{ r.kid }}</span>
+              {% else %}<span class="text-secondary">—</span>{% endif %}
+            </td>
+            <td>
+              <div class="btn-list flex-nowrap">
+                <form method="POST" action="/admin/signing-keys/generate"
+                      onsubmit="return confirm('Generate a new key here? The current one stays published until retired.')">
+                  <input type="hidden" name="target" value="{{ r.level }}:{{ r.id }}">
+                  <button class="btn btn-sm">{{ 'Rotate' if r.has_key else 'Generate' }}</button>
+                </form>
+                {% if r.level == 'member' and r.has_key %}
+                <form method="POST" action="/admin/signing-keys/remove"
+                      onsubmit="return confirm('Remove this member key? It will fall back to the connector key.')">
+                  <input type="hidden" name="target" value="member:{{ r.id }}">
+                  <button class="btn btn-sm btn-ghost-danger">Remove</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# ── import an existing key ────────────────────────────────────────── #}
+  <div class="zb-card">
+    <div class="zb-card-head">
+      <h3 class="zb-card-title">Import an existing key</h3>
+      <span class="text-secondary" style="font-size:.8rem">
+        RSA, 2048 bits or more, no passphrase
+      </span>
+    </div>
+    <div class="card-body p-3">
+      <form method="POST" action="/admin/signing-keys" enctype="multipart/form-data">
+        <div class="row g-3">
+          <div class="col-12 col-lg-5">
+            <div class="form-label-sm">Attach to</div>
+            <select name="target" class="form-select" required>
+              <option value="">Select…</option>
+              <optgroup label="Connector — shared by all its members">
+                {% for r in rows if r.level == 'connector' %}
+                <option value="connector:{{ r.id }}">{{ r.name }} · {{ r.org }}</option>
+                {% endfor %}
+              </optgroup>
+              <optgroup label="Member — overrides its connector's key">
+                {% for r in rows if r.level == 'member' %}
+                <option value="member:{{ r.id }}">{{ r.name }} · {{ r.org }}</option>
+                {% endfor %}
+              </optgroup>
+            </select>
+            <small class="form-hint">
+              Attach to the connector unless this vendor issued you a separate
+              key for one practice.
+            </small>
+
+            <div class="mt-3">
+              <label class="form-check">
+                <input type="checkbox" name="keep_previous" class="form-check-input" checked>
+                <span class="form-check-label">Keep publishing the old key</span>
+              </label>
+              <small class="form-hint">
+                Recommended when replacing a key that is already registered —
+                both stay in the JWKS until the vendor re-fetches, so calls
+                never 401 mid-change.
+              </small>
+            </div>
+          </div>
+
+          <div class="col-12 col-lg-7">
+            <div class="form-label-sm">Upload a .pem file</div>
+            <input type="file" name="key_file" class="form-control"
+                   accept=".pem,.key,.txt,application/x-pem-file">
+
+            <div class="zb-or">or</div>
+
+            <div class="form-label-sm">Paste the key</div>
+            <textarea name="key_text" class="form-control zb-mono" rows="8"
+                      placeholder="-----BEGIN PRIVATE KEY-----&#10;MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw…&#10;-----END PRIVATE KEY-----"></textarea>
+            <small class="form-hint">
+              If both are given, the file wins. The key is validated before it is
+              stored, encrypted immediately, and never displayed again.
+            </small>
+          </div>
+        </div>
+
+        <div class="btn-list mt-3">
+          <button type="submit" class="btn btn-primary">Import key</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

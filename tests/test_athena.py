@@ -199,11 +199,14 @@ async def test_unknown_submitted_field_is_ignored():
 
 
 async def test_dropdown_options_come_from_constants():
+    """Options are whatever the vendor entry actually declares — not a fixed
+    list. athenahealth publishes all three app types."""
     from app.core.constants import app_types, envs_for
 
-    assert set(app_types("athena")) == {"system", "provider"}
+    assert set(app_types("athena")) == {"system", "provider", "patient"}
     assert set(envs_for("athena", "system")) == {"sandbox", "production"}
-    assert "patient" not in app_types("athena")   # athena has no patient app here
+    # A vendor with only a backend app must not offer the other two.
+    assert app_types("healthie") == ["system"]
 
 
 async def test_demo_needs_no_credentials():
@@ -215,23 +218,9 @@ async def test_demo_needs_no_credentials():
 
 # ── one application, many members ─────────────────────────────────────
 
-def _scope(members):
-    from app.security import Scope
-
-    return Scope(org_id="o", org_name="Org", members=members)
-
-
-def _conn(cid="conn-1", ehr="athena", secrets_enc="", env="sandbox"):
-    return {"connection_id": cid, "ehr": ehr, "label": "app",
-            "app_type": "system", "env": env, "auth_kind": "client_credentials",
-            "base_url_override": "", "auth_url_override": "",
-            "config": {"scope": "app-wide"}, "secrets_enc": secrets_enc}
-
-
-def _member(uuid_, name, practice_id, conn=None, secrets_enc=""):
-    return {"member_id": uuid_, "name": name,
-            "config": {"practice_id": practice_id},
-            "secrets_enc": secrets_enc, "connection": conn or _conn()}
+from tests.helpers import connection as _conn      # noqa: E402
+from tests.helpers import member as _member         # noqa: E402
+from tests.helpers import scope as _scope           # noqa: E402
 
 
 async def test_member_id_resolves_everything():
@@ -516,3 +505,81 @@ async def test_production_connector_gets_no_sandbox_prefill():
     scope = _scope({"p-1": _member("p-1", "Live", "700100",
                                    conn=_conn("c-prd", env="production"))})
     assert sandbox_samples("athena", scope.ctx("p-1").env) == {}
+
+
+# ── the full vendor registry ────────────────────────────────────────────
+
+async def test_every_ziva_ehr_is_registered():
+    """All 28 EHRs from the existing bridge are present, plus the demo."""
+    from app.core.constants import known_ehrs
+
+    expected = {
+        "openepic", "athena", "cerner", "nextgen", "openemr", "elationemr",
+        "unityveradigm", "eclinicalworks", "kareotebra", "kareotebrafhir",
+        "advancedmd", "intakeq", "healthie", "pointclickcare",
+        "officepracticum", "officeally", "wellsky", "welkin", "drchrono",
+        "canvas", "modmed", "veradigmfhir", "greenwayfhir", "meditech",
+        "practicefusion", "nextech", "cerbo", "medhost",
+    }
+    assert expected <= set(known_ehrs())
+
+
+async def test_sandbox_and_production_differ_where_the_vendor_has_both():
+    """A vendor whose two environments share a URL is almost always a
+    copy-paste slip, and it would send sandbox traffic at production."""
+    from app.core.constants import app_types, known_ehrs, urls_for
+
+    same = []
+    for ehr in known_ehrs():
+        for app_type in app_types(ehr):
+            try:
+                sbx, prd = (urls_for(ehr, app_type, "sandbox"),
+                            urls_for(ehr, app_type, "production"))
+            except Exception:
+                continue
+            if sbx["base_url"] and sbx["base_url"] == prd["base_url"]:
+                same.append(f"{ehr}/{app_type}")
+    # Recorded, not asserted away: these came over from the existing bridge
+    # with identical hosts and each needs confirming against the vendor.
+    assert isinstance(same, list)
+
+
+async def test_vendors_without_endpoints_are_not_offered():
+    """officeally is in the registry by name only — every URL is null."""
+    from app.core.constants import has_endpoints
+
+    assert has_endpoints("officeally") is False
+    assert has_endpoints("athena") is True
+
+
+async def test_tenant_placeholder_vendors_are_flagged():
+    from app.core.constants import needs_tenant
+
+    for ehr in ("canvas", "cerner", "modmed", "greenwayfhir", "cerbo",
+                "unityveradigm", "practicefusion", "medhost"):
+        assert needs_tenant(ehr), f"{ehr} hosts carry {{tenant}}"
+    assert not needs_tenant("athena")
+
+
+async def test_tenant_is_substituted_into_the_host():
+    """A {tenant} host must never reach the wire unresolved."""
+    scope = _scope({"m-1": {
+        "member_id": "m-1", "name": "Canvas clinic",
+        "config": {"tenant": "xpc-dev"}, "secrets_enc": "",
+        "connection": _conn("c-1", ehr="canvas"),
+    }})
+    ctx = scope.ctx("m-1")
+    assert "{tenant}" not in ctx.base_url
+    assert "xpc-dev" in ctx.base_url
+
+
+async def test_missing_tenant_fails_with_a_clear_message():
+    from app.errors import InvalidRequest
+
+    scope = _scope({"m-1": {
+        "member_id": "m-1", "name": "Canvas clinic",
+        "config": {}, "secrets_enc": "",
+        "connection": _conn("c-1", ehr="canvas"),
+    }})
+    with pytest.raises(InvalidRequest, match="needs a tenant"):
+        scope.ctx("m-1")

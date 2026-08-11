@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import ORJSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import clinical, patients, system
+from app.api import clinical, patients, system, wellknown
 from app.context import RequestCtx, set_ctx
 from app.core import cache, db, http as vendor_http, registry
 from app import admin as admin_ui
@@ -119,6 +119,7 @@ async def unhandled_handler(request: Request, exc: Exception) -> ORJSONResponse:
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 
 app.include_router(system.router)
+app.include_router(wellknown.router)
 app.include_router(patients.router)
 app.include_router(clinical.router)
 admin_ui.mount(app)

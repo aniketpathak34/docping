@@ -15,6 +15,8 @@ Postgres — a token is a cache entry, not a record.
 """
 import asyncio
 import logging
+import uuid
+from datetime import datetime, timedelta, timezone
 
 from app.core import cache, http
 from app.core.constants import urls_for
@@ -65,26 +67,85 @@ async def get_token(ctx: ConnCtx) -> str:
     return await _refresh(ctx)
 
 
+def _client_assertion(ctx: ConnCtx, client_id: str, audience: str) -> str:
+    """A signed JWT standing in for a client secret (SMART Backend Services).
+
+    eClinicalWorks, Epic and Cerner authorise backend apps by public key: you
+    register a JWKS, then prove possession by signing a short-lived assertion
+    with the matching private key. There is no shared secret to leak, which is
+    why certified vendors prefer it.
+
+    The spec caps the assertion's lifetime at five minutes; two minutes leaves
+    room for clock skew without ever being rejected as stale.
+    """
+    import jwt
+
+    private_key = ctx.secrets.get("private_key")
+    if not private_key:
+        raise UpstreamAuthFailed(
+            f"{ctx.ehr}: a private key is required for JWT client assertion. "
+            "Add it to the connector's credentials.",
+            ehr=ctx.ehr,
+        )
+    if isinstance(private_key, bytes):
+        private_key = private_key.decode()
+
+    claims = {
+        "iss": client_id,
+        "sub": client_id,
+        # The audience MUST be the token endpoint itself, or the server treats
+        # a captured assertion as replayable against a different endpoint.
+        "aud": audience,
+        "jti": uuid.uuid4().hex,
+        "exp": datetime.now(tz=timezone.utc) + timedelta(minutes=2),
+    }
+    from app.core import keys
+
+    algorithm = ctx.config.get("jwt_alg") or keys.ALGORITHM
+    try:
+        # `kid` tells the vendor which key in our published JWKS signed this.
+        # Without it a server holding two keys during a rotation has to try
+        # both, and some simply reject the assertion instead.
+        headers = {"kid": keys.thumbprint(private_key)}
+        return jwt.encode(payload=claims, key=private_key,
+                          algorithm=algorithm, headers=headers)
+    except Exception as e:
+        raise UpstreamAuthFailed(
+            f"{ctx.ehr}: could not sign the client assertion — check the private "
+            f"key is a valid {algorithm} PEM.", ehr=ctx.ehr,
+        ) from e
+
+
 async def _refresh(ctx: ConnCtx) -> str:
     client_id = ctx.secrets.get("client_id")
     client_secret = ctx.secrets.get("client_secret")
-    if not (client_id and client_secret):
-        raise UpstreamAuthFailed(
-            f"{ctx.ehr}: client_id/client_secret are not configured for this connection.",
-            ehr=ctx.ehr,
-        )
 
     vendor = urls_for(ctx.ehr, ctx.config.get("app_type", "system"),
                       ctx.config.get("env", "sandbox"))
     style = vendor.get("auth_style", "post")
     scope = ctx.config.get("scope") or vendor.get("scope") or ""
 
+    if not client_id:
+        raise UpstreamAuthFailed(
+            f"{ctx.ehr}: client_id is not configured for this connector.", ehr=ctx.ehr,
+        )
+    if style != "jwt_assertion" and not client_secret:
+        raise UpstreamAuthFailed(
+            f"{ctx.ehr}: client_secret is not configured for this connector.",
+            ehr=ctx.ehr,
+        )
+
     form: dict[str, str] = {"grant_type": "client_credentials"}
     if scope:
         form["scope"] = scope
 
     auth = None
-    if style == "basic":
+    if style == "jwt_assertion":
+        form["client_assertion_type"] = (
+            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+        )
+        form["client_assertion"] = _client_assertion(ctx, client_id, ctx.auth_url)
+    elif style == "basic":
         # Athena and Epic want the pair in an HTTP Basic header, not the body.
         auth = (client_id, client_secret)
     else:

@@ -21,6 +21,8 @@ services:
       - ./app:/srv/app:ro
       - ./tests:/srv/tests:ro
       - ./pytest.ini:/srv/pytest.ini:ro
+      # Read-only: the seed command reads the sandbox signing key from here.
+      - ./stub:/srv/stub:ro
     command: >
       uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
     restart: unless-stopped
@@ -40,6 +42,24 @@ services:
     volumes:
       - ./stub:/srv/stub:ro
     command: uvicorn stub.athena_stub:app --host 0.0.0.0 --port 9000
+    restart: unless-stopped
+
+  # Stands in for the eClinicalWorks FHIR sandbox. Verifies the JWT client
+  # assertion's signature, so the SMART Backend Services path is exercised for
+  # real rather than waved through.
+  ecw-stub:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    container_name: zbridge_ecw_stub
+    environment:
+      # Stands in for the JWKS URL you would paste into eCW's portal. Set from
+      # the connector's page after `make seed-ecw`.
+      ZBRIDGE_JWKS_URL: ${ECW_JWKS_URL:-}
+    volumes:
+      - ./stub:/srv/stub:ro
+    command: uvicorn stub.ecw_stub:app --host 0.0.0.0 --port 9001
     restart: unless-stopped
 
   postgres:

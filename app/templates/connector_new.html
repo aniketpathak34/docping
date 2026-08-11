@@ -22,14 +22,32 @@
       <form method="GET">
         <select name="ehr" class="form-select" onchange="this.form.submit()">
           <option value="">Select an EHR…</option>
-          {% for value, label in ehrs %}
-          <option value="{{ value }}" {% if value==ehr %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
+          <optgroup label="Connector built — ready to call">
+            {% for value, label in ready %}
+            <option value="{{ value }}" {% if value==ehr %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </optgroup>
+          <optgroup label="Endpoints only — connector not written yet">
+            {% for value, label in pending %}
+            <option value="{{ value }}" {% if value==ehr %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </optgroup>
         </select>
       </form>
       <small class="form-hint">
-        One option per connector package. Sourced from <code>core/constants.py</code>.
+        {{ ready|length }} ready, {{ pending|length }} awaiting a connector package.
+        Endpoints come from <code>core/constants.py</code>.
+        {%- if no_endpoints %} Not listed (no endpoints recorded):
+        {{ no_endpoints|join(', ') }}.{% endif %}
       </small>
+      {% if ehr and not connector_built %}
+      <div class="alert alert-warning mt-3 mb-0">
+        Endpoints for this EHR are configured, but no connector package exists at
+        <code>app/connectors/{{ ehr }}/</code> yet. You can register it now —
+        API calls will return <code>501 capability_not_supported</code> until the
+        package lands.
+      </div>
+      {% endif %}
     </div>
   </div>
 
@@ -102,6 +120,13 @@
           Encrypted at rest. You may register several {{ vendor }} applications in
           one organization — only identical credentials twice is rejected.
         </div>
+        {% if keypair %}
+        <div class="alert alert-info mt-3 mb-0">
+          {{ vendor }} authorises by public key, so no secret is needed. A signing
+          keypair is generated when you save, and the next screen shows the
+          <strong>JWKS URL</strong> to register in {{ vendor }}'s portal.
+        </div>
+        {% endif %}
       </div>
     </div>
     {% endif %}

@@ -140,7 +140,55 @@ async def go_live() -> None:
     print("✓ overrides cleared — athena now resolves from core/constants.py")
 
 
+async def seed_ecw(point_at_stub: bool = True) -> None:
+    """An eClinicalWorks connector + two members.
+
+    Note the credential shape: a client id and a PRIVATE KEY, no secret. eCW
+    authorises backend apps by public key, so the bridge signs a short-lived
+    assertion instead of presenting a shared secret.
+    """
+    import hashlib
+    import pathlib as _pl
+
+    await initdb()
+    key_path = _pl.Path("/srv/stub/keys/ecw_private.pem")
+    private_key = key_path.read_text() if key_path.exists() else ""
+
+    async with SessionLocal() as s:
+        org = (await s.execute(
+            select(Organization).where(Organization.name == "Athena Clinic"))).scalar_one_or_none()
+        if not org:
+            org = Organization(name="Athena Clinic")
+            s.add(org); await s.flush()
+
+        conn = (await s.execute(select(Connection).where(
+            Connection.organization_id == org.id,
+            Connection.ehr == "eclinicalworks"))).scalar_one_or_none()
+        if not conn:
+            conn = Connection(
+                organization_id=org.id, ehr="eclinicalworks",
+                label="eCW sandbox", app_type="system", env="sandbox",
+                credential_fingerprint=hashlib.sha256(b"ecw-demo-client").hexdigest(),
+                auth_kind="client_credentials", config={},
+                secrets={"client_id": "ecw-demo-client", "private_key": private_key},
+                base_url_override="http://ecw-stub:9001" if point_at_stub else "",
+                auth_url_override=("http://ecw-stub:9001/oauth/oauth2/token"
+                                   if point_at_stub else ""),
+            )
+            s.add(conn); await s.flush()
+            print("✓ connector 'eclinicalworks' (client_id + private key)")
+            for nm, pid in (("Westborough Family Health", "ECW-PRACTICE-1"),
+                            ("Northgate Primary Care", "ECW-PRACTICE-2")):
+                m = Member(connection_id=conn.id, name=nm,
+                           config={"practice_id": pid}, secrets={})
+                s.add(m); await s.flush()
+                print(f"  ✓ member {m.id}  {nm}  practice_id={pid}")
+        await s.commit()
+    await create_key("Athena Clinic")
+
+
 COMMANDS = {"initdb": initdb, "seed": seed, "orgs": organizations,
+            "seed-ecw": seed_ecw,
             "seed-athena": seed_athena, "go-live": go_live}
 
 

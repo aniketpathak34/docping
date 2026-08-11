@@ -25,12 +25,77 @@
 <div class="col-12 d-block w-100">
 
   {% if created %}<div class="alert alert-success">Connector created. Add its members below.</div>{% endif %}
+  {% if rotated %}<div class="alert alert-success">
+    New signing key generated. Both keys are published while the vendor re-fetches —
+    retire the old one once calls are confirmed working.</div>{% endif %}
+  {% if retired %}<div class="alert alert-success">Previous key retired.</div>{% endif %}
+
+  {% if jwks_url %}
+  <div class="card mb-3" style="border-left:3px solid #3538cd">
+    <div class="card-header">
+      <h3 class="card-title">Register this URL with {{ vendor }}</h3>
+      <div class="card-actions">
+        {% if rotating %}<span class="badge bg-orange-lt">rotation in progress — 2 keys published</span>
+        {% else %}<span class="badge bg-green-lt">1 key published</span>{% endif %}
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <code class="flex-fill p-2 rounded"
+              style="background:#f8f9fa;border:1px solid #e5e7eb;font-size:.8rem;word-break:break-all"
+              id="jwksUrl">{{ jwks_url }}</code>
+        <button class="btn btn-primary"
+                onclick="navigator.clipboard.writeText('{{ jwks_url }}');
+                         this.textContent='Copied';
+                         setTimeout(()=>this.textContent='Copy URL',1400)">Copy URL</button>
+        <a href="{{ jwks_url }}" target="_blank" class="btn btn-outline-secondary">Open</a>
+      </div>
+      <div class="text-secondary" style="font-size:.83rem">
+        Paste this into {{ vendor }}'s app registration as your <strong>JWKS URL</strong>.
+        The same URL works for every connector — each assertion names its key,
+        so the vendor picks the right one. The bridge generated the keypair
+        itself and publishes only the public half; the private key never leaves
+        this service and is never displayed.
+        {% if kid %}<br>This connector's key id: <code>{{ kid }}</code>{% endif %}
+        {% if scoped_jwks_url %}
+        <br><span class="text-secondary">Scoped alternative, if a vendor should see
+        only its own key:</span>
+        <code style="font-size:.75rem">{{ scoped_jwks_url }}</code>
+        {% endif %}
+      </div>
+      <div class="btn-list mt-3">
+        <form method="POST" action="/admin/connectors/{{ conn.id }}/rotate-key"
+              onsubmit="return confirm('Generate a new signing key? The old one stays published until you retire it.')">
+          <button class="btn btn-sm btn-outline-secondary">Rotate key</button>
+        </form>
+        {% if rotating %}
+        <form method="POST" action="/admin/connectors/{{ conn.id }}/retire-key"
+              onsubmit="return confirm('Retire the previous key? Only do this once calls are confirmed working.')">
+          <button class="btn btn-sm btn-outline-danger">Retire previous key</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
   {% if added %}
   <div class="alert alert-success">
     Member created — id <code>{{ added }}</code>. That is what callers send on every request.
   </div>
   {% endif %}
   {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+  {% if not connector_built %}
+  <div class="alert alert-warning">
+    No connector package at <code>app/connectors/{{ conn.ehr }}/</code> yet —
+    endpoints are configured but API calls return <code>501</code> until it lands.
+  </div>
+  {% endif %}
+  {% if needs_tenant %}
+  <div class="alert alert-info">
+    {{ vendor }} uses per-tenant hosts. Each member needs a <code>tenant</code>
+    (or <code>practice_id</code>) so its URL can be built.
+  </div>
+  {% endif %}
 
   <div class="row row-cards">
 

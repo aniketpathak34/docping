@@ -39,6 +39,24 @@ def build_ctx(*, org_id: str, org_name: str,
     config.setdefault("app_type", app_type)
     config.setdefault("env", env)
 
+    # Several vendors publish per-tenant hosts and record them with a
+    # {tenant} placeholder — Canvas (fumage-{tenant}), Cerner, ModMed,
+    # Greenway, Cerbo, Unity, Practice Fusion, MEDHOST. The tenant is a
+    # MEMBER-level fact, so substitute it here rather than storing eight
+    # different resolved URLs per customer.
+    tenant = str(config.get("tenant") or config.get("practice_id") or "")
+
+    def _host(url: str) -> str:
+        if "{tenant}" not in url:
+            return url
+        if not tenant:
+            raise InvalidRequest(
+                f"{connection['ehr']} needs a tenant to build its URL. "
+                "Set `tenant` (or practice_id) on the member.",
+                ehr=connection["ehr"], member_id=member.get("member_id"),
+            )
+        return url.replace("{tenant}", tenant)
+
     # Credentials come from the connector. A member overlays them only for the
     # rare vendor issuing per-practice credentials — normally this is empty and
     # every member on the app shares one token.
@@ -58,8 +76,8 @@ def build_ctx(*, org_id: str, org_name: str,
         practice_id=str(config.get("practice_id") or ""),
         # An override is honoured only when explicitly set (private host or
         # proxy). Empty means "use the vendor fact".
-        base_url=connection.get("base_url_override") or vendor["base_url"],
-        auth_url=connection.get("auth_url_override") or vendor["auth_url"],
+        base_url=_host(connection.get("base_url_override") or vendor["base_url"]),
+        auth_url=_host(connection.get("auth_url_override") or vendor["auth_url"]),
         auth_kind=connection["auth_kind"],
         config=config,
         secrets=secrets,

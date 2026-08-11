@@ -7,3 +7,4 @@ __pycache__/
 .devkey
 .athenakey
 *.key
+stub/keys/*.pem
