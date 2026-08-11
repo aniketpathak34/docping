@@ -59,7 +59,20 @@ class NotSupported(ZError):
 
 # ── vendor's fault (5xx) — retried by core/http.py ─────────────────────
 class UpstreamError(ZError):
+    """The vendor failed on its side (5xx). Worth retrying."""
+
     type, status, retryable = "upstream_error", 502, True
+
+
+class UpstreamRejected(ZError):
+    """The vendor understood us and said no (4xx).
+
+    Separate from UpstreamError on purpose: our request is wrong, so repeating
+    it verbatim can only produce the same answer. Retrying one of these burns
+    the caller's deadline and hits the vendor's rate limit for nothing.
+    """
+
+    type, status, retryable = "upstream_rejected", 502, False
 
 
 class UpstreamUnavailable(ZError):

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice page — six layouts</title>
+<style>
+  /* Deliberately a blueprint, not a mockup. Colour is stripped to one accent
+     so the only thing you can react to is where the blocks sit. */
+  :root {
+    --paper:#F7F8FA;
+    --card:#FFFFFF;
+    --ink:#14181F;
+    --ink-2:#5A6474;
+    --ink-3:#98A1B0;
+    --rule:#D8DDE5;
+    --rule-2:#E8EBF0;
+    --fill:#EFF2F6;
+    --fill-2:#E4E9F0;
+    --focus:#2563EB;
+    --focus-wash:#E3EDFF;
+    --sans: ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    --mono: ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--paper); color:var(--ink);
+    font-family:var(--sans); font-size:14px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap { max-width:1240px; margin:0 auto; padding:44px 28px 72px; }
+
+  .lede { max-width:62ch; margin-bottom:38px; }
+  .eyebrow {
+    font-size:11px; font-weight:700; letter-spacing:.11em; text-transform:uppercase;
+    color:var(--ink-3); margin-bottom:10px;
+  }
+  h1 { margin:0 0 10px; font-size:27px; font-weight:660; letter-spacing:-.023em; }
+  .lede p { margin:0; color:var(--ink-2); font-size:14.5px; }
+  .legend {
+    display:flex; gap:18px; flex-wrap:wrap; margin-top:16px;
+    font-size:12.5px; color:var(--ink-2);
+  }
+  .legend span { display:inline-flex; align-items:center; gap:7px; }
+  .sw { width:13px; height:13px; border-radius:3px; border:1px solid var(--rule); }
+  .sw.f { background:var(--focus-wash); border-color:#B9D0FF; }
+  .sw.n { background:var(--fill); }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(460px,1fr)); gap:38px 32px; }
+  @media (max-width:980px) { .grid { grid-template-columns:1fr; } }
+
+  .opt { display:flex; flex-direction:column; gap:11px; min-width:0; }
+  .opt-head { display:flex; align-items:baseline; gap:10px; }
+  .opt-num { font-family:var(--mono); font-size:12px; font-weight:700; color:var(--focus); }
+  .opt-name { font-size:16px; font-weight:620; letter-spacing:-.012em; }
+  .opt-why { margin:0; font-size:13.5px; color:var(--ink-2); }
+  .opt-cost { margin:0; font-size:12.5px; color:var(--ink-3); }
+  .opt-cost b { color:#9A6B00; font-weight:600; }
+
+  /* ── Wireframe primitives ──────────────────────────────────────────── */
+  .wf {
+    background:var(--card); border:1px solid var(--rule); border-radius:8px;
+    overflow:hidden; display:grid; grid-template-columns:52px 1fr;
+    height:290px; box-shadow:0 1px 2px rgba(20,24,31,.05);
+  }
+  .wf-side { background:var(--fill); border-right:1px solid var(--rule); padding:9px 7px; }
+  .wf-side i {
+    display:block; height:6px; border-radius:2px; background:var(--fill-2); margin-bottom:6px;
+  }
+  .wf-side i.on { background:#C6D4E8; }
+  .wf-main { display:flex; flex-direction:column; min-width:0; }
+
+  .wf-head {
+    padding:8px 10px; border-bottom:1px solid var(--rule-2);
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    flex:0 0 auto;
+  }
+  .wf-title { height:9px; width:96px; border-radius:2px; background:#C9D0DA; }
+  .wf-acts { display:flex; gap:5px; }
+  .wf-acts i { display:block; width:34px; height:8px; border-radius:2px; background:var(--fill-2); }
+  .wf-acts i.p { background:#C6D4E8; }
+
+  .wf-body { flex:1 1 auto; min-height:0; padding:9px; display:flex; gap:9px; }
+  .wf-body.col { flex-direction:column; }
+
+  .blk {
+    border:1px solid var(--rule); border-radius:5px; background:var(--card);
+    padding:7px 8px; min-width:0; min-height:0;
+    display:flex; flex-direction:column; gap:6px; overflow:hidden;
+  }
+  .blk.n { background:var(--fill); }
+  /* Where the eye is meant to land first. */
+  .blk.focus { background:var(--focus-wash); border-color:#B9D0FF; }
+  .blk-l {
+    font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
+    color:var(--ink-3); flex:0 0 auto;
+  }
+  .blk.focus .blk-l { color:var(--focus); }
+  .ln { height:5px; border-radius:2px; background:var(--fill-2); flex:0 0 auto; }
+  .ln.w80 { width:80%; } .ln.w60 { width:60%; } .ln.w40 { width:40%; }
+  .ln.dark { background:#C9D0DA; }
+  .fill { flex:1 1 auto; border-radius:3px; background:repeating-linear-gradient(
+      135deg, var(--fill) 0 5px, var(--fill-2) 5px 10px); min-height:0; }
+  .blk.focus .fill { background:repeating-linear-gradient(
+      135deg, #EDF3FF 0 5px, #DCE8FF 5px 10px); }
+
+  .tabs { display:flex; gap:5px; flex:0 0 auto; margin-bottom:2px; }
+  .tab {
+    font-size:9px; font-weight:650; letter-spacing:.04em; text-transform:uppercase;
+    color:var(--ink-3); padding:3px 7px; border-radius:4px 4px 0 0;
+    border:1px solid var(--rule); border-bottom:0; background:var(--fill);
+  }
+  .tab.on { background:var(--focus-wash); color:var(--focus); border-color:#B9D0FF; }
+
+  .rail-note {
+    font-size:9px; letter-spacing:.05em; text-transform:uppercase;
+    color:var(--ink-3); writing-mode:vertical-rl; text-orientation:mixed;
+    align-self:center;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="lede">
+    <div class="eyebrow">ZBridge · practice page</div>
+    <h1>Six layouts</h1>
+    <p>No styling this time — same blocks, six arrangements. Blue marks where
+      the layout puts the weight. Pick the shape and I'll design it properly.</p>
+    <div class="legend">
+      <span><i class="sw f"></i> primary zone</span>
+      <span><i class="sw n"></i> supporting</span>
+    </div>
+  </div>
+
+  <div class="grid">
+
+    <!-- 1 ── Side by side (what you have now) ────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">1</span>
+        <span class="opt-name">Side by side</span></div>
+      <p class="opt-why">Practice fixed left, console fills the rest.
+        Both visible at once, no scrolling between them.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body">
+            <div class="blk n" style="flex:0 0 34%">
+              <div class="blk-l">Practice</div>
+              <div class="ln dark w80"></div><div class="ln w60"></div>
+              <div class="ln w40"></div><div class="ln w60"></div>
+              <div class="ln w40"></div>
+            </div>
+            <div class="blk focus" style="flex:1 1 auto">
+              <div class="blk-l">Try it out</div>
+              <div class="ln w40"></div>
+              <div class="fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> the console never gets full width — the
+        JSON column stays narrow forever.</p>
+    </div>
+
+    <!-- 2 ── Summary bar over full console ──────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">2</span>
+        <span class="opt-name">Summary bar, full console</span></div>
+      <p class="opt-why">Practice collapses to one horizontal strip of facts.
+        The console gets the entire width beneath it.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body col">
+            <div class="blk n" style="flex:0 0 52px">
+              <div class="blk-l">Practice · id · connector · ehr · credentials</div>
+              <div style="display:flex;gap:9px">
+                <div class="ln dark" style="width:34%"></div>
+                <div class="ln" style="width:16%"></div>
+                <div class="ln" style="width:16%"></div>
+                <div class="ln" style="width:16%"></div>
+              </div>
+            </div>
+            <div class="blk focus" style="flex:1 1 auto">
+              <div class="blk-l">Try it out</div>
+              <div style="display:flex;gap:8px;flex:1 1 auto;min-height:0">
+                <div style="flex:0 0 22%;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w80"></div><div class="ln w60"></div><div class="ln w40"></div>
+                </div>
+                <div class="fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> practice detail has to fit one line, so
+        long values get truncated.</p>
+    </div>
+
+    <!-- 3 ── Tabs ───────────────────────────────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">3</span>
+        <span class="opt-name">Tabbed</span></div>
+      <p class="opt-why">One panel, three tabs. Each view gets the whole
+        canvas; nothing competes for space.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body col">
+            <div class="tabs">
+              <div class="tab">Overview</div>
+              <div class="tab on">Try it out</div>
+              <div class="tab">Activity</div>
+            </div>
+            <div class="blk focus" style="flex:1 1 auto;border-radius:0 5px 5px 5px">
+              <div style="display:flex;gap:8px;flex:1 1 auto;min-height:0">
+                <div style="flex:0 0 24%;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w80"></div><div class="ln w60"></div><div class="ln w40"></div>
+                </div>
+                <div class="fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> you can't see the practice id while
+        writing a query — one click away, but hidden.</p>
+    </div>
+
+    <!-- 4 ── Console first, details rail ────────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">4</span>
+        <span class="opt-name">Console first, details rail</span></div>
+      <p class="opt-why">Inverts it. The console is the page; practice facts sit
+        in a narrow right rail that collapses when you don't need them.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body">
+            <div class="blk focus" style="flex:1 1 auto">
+              <div class="blk-l">Try it out</div>
+              <div style="display:flex;gap:8px;flex:1 1 auto;min-height:0">
+                <div style="flex:0 0 20%;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w80"></div><div class="ln w60"></div><div class="ln w40"></div>
+                </div>
+                <div class="fill"></div>
+              </div>
+            </div>
+            <div class="blk n" style="flex:0 0 23%">
+              <div class="blk-l">Details</div>
+              <div class="ln dark w80"></div><div class="ln w60"></div>
+              <div class="ln w80"></div><div class="ln w40"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> says the console matters more than the
+        practice — wrong if people mostly come here to read config.</p>
+    </div>
+
+    <!-- 5 ── Master–detail ──────────────────────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">5</span>
+        <span class="opt-name">Practice list + detail</span></div>
+      <p class="opt-why">A list of every practice on the connector stays on the
+        left. Click one, its detail and console load beside it — no going back
+        to the connector page.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body">
+            <div class="blk n" style="flex:0 0 24%">
+              <div class="blk-l">22 practices</div>
+              <div class="ln dark w80"></div><div class="ln w80"></div>
+              <div class="ln w60"></div><div class="ln w80"></div>
+              <div class="ln w60"></div><div class="ln w40"></div>
+            </div>
+            <div class="blk focus" style="flex:1 1 auto">
+              <div class="blk-l">Downtown Clinic</div>
+              <div class="ln dark w60"></div>
+              <div class="fill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> biggest build — needs the list, routing
+        and selection state. Best if you jump between practices a lot.</p>
+    </div>
+
+    <!-- 6 ── Stacked, console dominant ──────────────────────────────── -->
+    <div class="opt">
+      <div class="opt-head"><span class="opt-num">6</span>
+        <span class="opt-name">Stacked, console dominant</span></div>
+      <p class="opt-why">Full-width console on top where you work, practice
+        facts as a quiet reference band underneath.</p>
+      <div class="wf">
+        <div class="wf-side"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        <div class="wf-main">
+          <div class="wf-head"><div class="wf-title"></div>
+            <div class="wf-acts"><i></i><i class="p"></i><i></i></div></div>
+          <div class="wf-body col">
+            <div class="blk focus" style="flex:1 1 auto">
+              <div class="blk-l">Try it out</div>
+              <div style="display:flex;gap:8px;flex:1 1 auto;min-height:0">
+                <div style="flex:0 0 20%;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w80"></div><div class="ln w60"></div><div class="ln w40"></div>
+                </div>
+                <div class="fill"></div>
+              </div>
+            </div>
+            <div class="blk n" style="flex:0 0 30%">
+              <div class="blk-l">Practice</div>
+              <div style="display:flex;gap:9px">
+                <div style="flex:1;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln dark w80"></div><div class="ln w60"></div></div>
+                <div style="flex:1;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w80"></div><div class="ln w40"></div></div>
+                <div style="flex:1;display:flex;flex-direction:column;gap:5px">
+                  <div class="ln w60"></div><div class="ln w40"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="opt-cost"><b>Costs:</b> the id you need for a call sits below
+        the box you type it into.</p>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

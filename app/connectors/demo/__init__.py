@@ -11,7 +11,7 @@ tests can assert exact values.
 import hashlib
 from datetime import date, timedelta
 
-from app.core.canonical import (
+from app.schemas import (
     Allergy,
     Appointment,
     Coding,

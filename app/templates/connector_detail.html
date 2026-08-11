@@ -1,22 +1,43 @@
 {% extends "sqladmin/layout.html" %}
+{% import "_ehr_mark.html" as em %}
 
 {% block content_header %}
 <div class="row align-items-center">
+  <div class="col-auto">
+    {{ em.mark(mark, 44) }}
+  </div>
   <div class="col">
     <div class="page-pretitle">
       <a href="/admin/connectors" class="text-reset">EHR Connectors</a>
     </div>
-    <h2 class="page-title">{{ conn.label or vendor }}</h2>
+    <div class="d-flex align-items-baseline flex-wrap">
+      <h2 class="page-title mb-0">{{ conn.label or vendor }}</h2>
+      {# The id lives next to the name because that is the pair support asks
+         for. Click to copy — nobody retypes a uuid. #}
+      <code class="text-secondary ms-3" style="font-size:.72rem;cursor:pointer"
+            title="Connector ID — click to copy"
+            onclick="navigator.clipboard.writeText('{{ conn.id }}');
+                     this.textContent='copied';
+                     setTimeout(()=>this.textContent='{{ conn.id }}',1200)"
+        >{{ conn.id }}</code>
+    </div>
     <div class="text-secondary mt-1">
       {{ conn.organization.name }} · {{ vendor }} · {{ conn.app_type }}
-      <span class="badge bg-{{ 'red' if env == 'production' else 'azure' }}-lt ms-1">{{ env }}</span>
+      {% if env == 'production' %}
+      <span class="badge bg-red-lt ms-1">{{ env }}</span>
+      {% else %}
+      <span class="ms-1">{{ env }}</span>
+      {% endif %}
     </div>
   </div>
   <div class="col-auto">
-    <form method="POST" action="/admin/connectors/{{ conn.id }}/delete"
-          onsubmit="return confirm('Delete this connector and all its members?')">
-      <button class="btn btn-outline-danger">Delete connector</button>
-    </form>
+    <div class="btn-list">
+      <a href="/admin/connectors/{{ conn.id }}/edit" class="btn btn-primary">Edit connector</a>
+      <form method="POST" action="/admin/connectors/{{ conn.id }}/delete"
+            onsubmit="return confirm('Delete this connector and its {{ total_members }} practice{{ '' if total_members == 1 else 's' }}?\n\nAny API call naming one will stop working.')">
+        <button class="btn btn-outline-danger">Delete</button>
+      </form>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -24,255 +45,216 @@
 {% block content %}
 <div class="col-12 d-block w-100">
 
-  {% if created %}<div class="alert alert-success">Connector created. Add its members below.</div>{% endif %}
-  {% if rotated %}<div class="alert alert-success">
-    New signing key generated. Both keys are published while the vendor re-fetches —
-    retire the old one once calls are confirmed working.</div>{% endif %}
-  {% if retired %}<div class="alert alert-success">Previous key retired.</div>{% endif %}
-
-  {% if jwks_url %}
-  <div class="card mb-3" style="border-left:3px solid #3538cd">
-    <div class="card-header">
-      <h3 class="card-title">Register this URL with {{ vendor }}</h3>
-      <div class="card-actions">
-        {% if rotating %}<span class="badge bg-orange-lt">rotation in progress — 2 keys published</span>
-        {% else %}<span class="badge bg-green-lt">1 key published</span>{% endif %}
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="d-flex align-items-center gap-2 mb-2">
-        <code class="flex-fill p-2 rounded"
-              style="background:#f8f9fa;border:1px solid #e5e7eb;font-size:.8rem;word-break:break-all"
-              id="jwksUrl">{{ jwks_url }}</code>
-        <button class="btn btn-primary"
-                onclick="navigator.clipboard.writeText('{{ jwks_url }}');
-                         this.textContent='Copied';
-                         setTimeout(()=>this.textContent='Copy URL',1400)">Copy URL</button>
-        <a href="{{ jwks_url }}" target="_blank" class="btn btn-outline-secondary">Open</a>
-      </div>
-      <div class="text-secondary" style="font-size:.83rem">
-        Paste this into {{ vendor }}'s app registration as your <strong>JWKS URL</strong>.
-        The same URL works for every connector — each assertion names its key,
-        so the vendor picks the right one. The bridge generated the keypair
-        itself and publishes only the public half; the private key never leaves
-        this service and is never displayed.
-        {% if kid %}<br>This connector's key id: <code>{{ kid }}</code>{% endif %}
-        {% if scoped_jwks_url %}
-        <br><span class="text-secondary">Scoped alternative, if a vendor should see
-        only its own key:</span>
-        <code style="font-size:.75rem">{{ scoped_jwks_url }}</code>
-        {% endif %}
-      </div>
-      <div class="btn-list mt-3">
-        <form method="POST" action="/admin/connectors/{{ conn.id }}/rotate-key"
-              onsubmit="return confirm('Generate a new signing key? The old one stays published until you retire it.')">
-          <button class="btn btn-sm btn-outline-secondary">Rotate key</button>
-        </form>
-        {% if rotating %}
-        <form method="POST" action="/admin/connectors/{{ conn.id }}/retire-key"
-              onsubmit="return confirm('Retire the previous key? Only do this once calls are confirmed working.')">
-          <button class="btn btn-sm btn-outline-danger">Retire previous key</button>
-        </form>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-  {% endif %}
-  {% if added %}
-  <div class="alert alert-success">
-    Member created — id <code>{{ added }}</code>. That is what callers send on every request.
-  </div>
-  {% endif %}
+  {% if created %}<div class="alert alert-success">Connector created. Add a practice to start calling it.</div>{% endif %}
+  {% if updated %}<div class="alert alert-success">Connector updated.</div>{% endif %}
+  {% if added %}<div class="alert alert-success">Practice added.</div>{% endif %}
   {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
   {% if not connector_built %}
   <div class="alert alert-warning">
-    No connector package at <code>app/connectors/{{ conn.ehr }}/</code> yet —
-    endpoints are configured but API calls return <code>501</code> until it lands.
-  </div>
-  {% endif %}
-  {% if needs_tenant %}
-  <div class="alert alert-info">
-    {{ vendor }} uses per-tenant hosts. Each member needs a <code>tenant</code>
-    (or <code>practice_id</code>) so its URL can be built.
+    The {{ vendor }} connector has not shipped yet — API calls answer
+    <code>501</code> until it does. Everything here can be set up in advance.
   </div>
   {% endif %}
 
-  <div class="row row-cards">
-
-    {# ── members ─────────────────────────────────────────────────────── #}
-    <div class="col-12 col-xl-8">
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Members</h3>
-          <div class="card-actions text-secondary" style="font-size:.85rem">
-            {{ members|length }} practice{{ '' if members|length == 1 else 's' }} ·
-            shared credentials · one OAuth token
+  {# ── one-time setup: the URL the vendor needs ────────────────────────
+     Narrow and centred on purpose. It is a step you complete once and never
+     look at again, so it should not hold a full-width card forever. #}
+  {% if jwks_url %}
+  <div class="row justify-content-center mb-3">
+    <div class="col-12 col-lg-8">
+      <div class="card" style="background:#f2f5fb;border-color:#d7e0f2">
+        <div class="card-body py-3">
+          <div class="d-flex align-items-center mb-2">
+            <span class="fw-bold" style="font-size:.9375rem">Connect to {{ vendor }}</span>
+            <span class="badge bg-blue-lt ms-2">one-time</span>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <code class="flex-fill p-2 rounded"
+                  style="background:#fff;border:1px solid #d7e0f2;font-size:.78rem;word-break:break-all"
+                >{{ jwks_url }}</code>
+            <button type="button" class="btn btn-primary btn-sm"
+                    onclick="navigator.clipboard.writeText('{{ jwks_url }}');
+                             this.textContent='Copied';
+                             setTimeout(()=>this.textContent='Copy',1400)">Copy</button>
+          </div>
+          <div class="text-secondary mt-2" style="font-size:.82rem">
+            Sign in to the {{ vendor }} developer portal, open this app's
+            registration, and paste the URL into the <strong>JWKS URL</strong>
+            field. {{ vendor }} reads it to verify calls from this connector.
+            Only the public half of the key is published.
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 
-        {% if members %}
-        <div class="table-responsive">
-          <table class="table table-vcenter card-table">
-            <thead>
-              <tr>
-                <th class="w-1"></th>
-                <th>Member</th>
-                <th>Member ID</th>
-                <th>Identifiers</th>
-                <th class="w-1"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for m in members %}
-              <tr>
-                <td>
-                  {# null = never validated, so grey rather than a false claim #}
-                  <span title="{% if m.is_healthy %}healthy{% elif m.is_healthy is not none %}unhealthy — {{ m.health_message }}{% else %}never validated{% endif %}"
-                        style="display:inline-block;width:.5rem;height:.5rem;border-radius:50%;
-                               background:{% if m.is_healthy %}#12b76a{% elif m.is_healthy is not none %}#f04438{% else %}#d0d5dd{% endif %}"></span>
-                </td>
-                <td>
+  {# ── practices ───────────────────────────────────────────────────── #}
+  <div class="card">
+    <div class="card-header">
+      <h3 class="card-title">Practices</h3>
+      <span class="text-secondary ms-2" style="font-size:.85rem">{{ total_members }}</span>
+      <div class="card-actions">
+        <button type="button" class="btn btn-primary btn-sm"
+                onclick="document.getElementById('addPractice').showModal()">
+          Add practice
+        </button>
+      </div>
+    </div>
+
+    {% if total_members %}
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead>
+          <tr>
+            <th>Practice</th>
+            <th>ID to use in API calls</th>
+            <th class="w-1"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in members %}
+          <tr>
+            <td>
+              <div class="d-flex align-items-center">
+                {# null = never checked, so grey rather than a false claim #}
+                <span class="me-2 flex-shrink-0"
+                      title="{% if m.is_healthy %}Working{% elif m.is_healthy is not none %}Not working — {{ m.health_message }}{% else %}Not checked yet{% endif %}"
+                      style="width:.5rem;height:.5rem;border-radius:50%;display:inline-block;
+                             background:{% if m.is_healthy %}#12b76a{% elif m.is_healthy is not none %}#f04438{% else %}#d0d5dd{% endif %}"></span>
+                <div>
                   <a href="/admin/connectors/{{ conn.id }}/members/{{ m.id }}" class="text-reset">
                     <strong>{{ m.name }}</strong>
                   </a>
-                </td>
-                <td>
-                  <span class="font-monospace text-secondary" style="font-size:.75rem">{{ m.id }}</span>
-                  <button type="button" class="btn btn-sm btn-ghost-secondary ms-1 py-0"
-                          onclick="navigator.clipboard.writeText('{{ m.id }}');
-                                   this.textContent='copied';
-                                   setTimeout(()=>this.textContent='copy',1200)">copy</button>
-                </td>
-                <td>
                   {% for k, v in m.config.items() %}
-                  <span class="badge bg-azure-lt">{{ k }} = {{ v }}</span>
-                  {% else %}
-                  <span class="text-secondary">—</span>
+                  <div class="text-secondary" style="font-size:.8rem">{{ field_labels.get(k, k) }} {{ v }}</div>
                   {% endfor %}
-                </td>
-                <td>
-                  <div class="btn-list flex-nowrap">
-                    <a href="/admin/connectors/{{ conn.id }}/members/{{ m.id }}"
-                       class="btn btn-sm">Open</a>
-                    <form method="POST"
-                          action="/admin/connectors/{{ conn.id }}/members/{{ m.id }}/delete"
-                          onsubmit="return confirm('Remove member {{ m.name }}?')">
-                      <button class="btn btn-sm btn-ghost-danger">Remove</button>
-                    </form>
-                  </div>
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% else %}
-        <div class="card-body">
-          <div class="empty">
-            <div class="empty-title">No members yet</div>
-            <p class="empty-subtitle text-secondary">
-              Every API call names a member id, so add at least one.
-            </p>
-          </div>
-        </div>
-        {% endif %}
-
-        {# inline add — no separate page #}
-        <div class="card-footer">
-          <form method="POST" action="/admin/connectors/{{ conn.id }}/members">
-            <div class="row g-2 align-items-end">
-              <div class="col-md-5">
-                <label class="form-label required mb-1">Member name</label>
-                <input type="text" name="name" class="form-control" required
-                       placeholder="Downtown Clinic">
+                </div>
               </div>
-              {% for f in fields %}
-              <div class="col-md-4">
-                <label class="form-label {% if f.required %}required{% endif %} mb-1">{{ f.label }}</label>
-                <input type="{{ f.input | default('text') }}" name="{{ f.name }}"
-                       class="form-control" placeholder="{{ f.placeholder | default('') }}"
-                       {% if f.required %}required{% endif %}>
+            </td>
+            <td>
+              <code class="text-secondary" style="font-size:.75rem;cursor:pointer"
+                    title="Click to copy"
+                    onclick="navigator.clipboard.writeText('{{ m.id }}');
+                             this.textContent='copied';
+                             setTimeout(()=>this.textContent='{{ m.id }}',1200)"
+                >{{ m.id }}</code>
+            </td>
+            <td>
+              <div class="btn-list flex-nowrap justify-content-end">
+                <a href="/admin/connectors/{{ conn.id }}/members/{{ m.id }}"
+                   class="btn btn-sm btn-outline-primary">Open</a>
+                <form method="POST"
+                      action="/admin/connectors/{{ conn.id }}/members/{{ m.id }}/delete"
+                      onsubmit="return confirm('Remove {{ m.name }}?\n\nAPI calls naming its id will stop working.')">
+                  <button class="btn btn-sm btn-ghost-danger">Remove</button>
+                </form>
               </div>
-              {% endfor %}
-              <div class="col-md-3">
-                <button type="submit" class="btn btn-primary w-100">Add member</button>
-              </div>
-            </div>
-            <div class="text-secondary mt-2" style="font-size:.82rem">
-              {% for f in fields %}{{ f.help }} {% endfor %}
-              No credentials — they come from this connector. The member id is generated.
-            </div>
-          </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if pages > 1 %}
+    <div class="card-footer d-flex align-items-center">
+      <span class="text-secondary" style="font-size:.85rem">
+        {{ (page - 1) * page_size + 1 }}–{{ (page - 1) * page_size + members|length }}
+        of {{ total_members }}
+      </span>
+      <ul class="pagination pagination-sm m-0 ms-auto">
+        <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page - 1 }}">Previous</a>
+        </li>
+        {% for p in range(1, pages + 1) %}
+        <li class="page-item {% if p == page %}active{% endif %}">
+          <a class="page-link" href="?page={{ p }}">{{ p }}</a>
+        </li>
+        {% endfor %}
+        <li class="page-item {% if page >= pages %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page + 1 }}">Next</a>
+        </li>
+      </ul>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="card-body">
+      <div class="empty">
+        <div class="empty-title">No practices yet</div>
+        <p class="empty-subtitle text-secondary">
+          Every API call names a practice. Add the first one.
+        </p>
+        <div class="empty-action">
+          <button type="button" class="btn btn-primary"
+                  onclick="document.getElementById('addPractice').showModal()">
+            Add practice
+          </button>
         </div>
       </div>
     </div>
+    {% endif %}
+  </div>
 
-    {# ── reference ───────────────────────────────────────────────────── #}
-    <div class="col-12 col-xl-4">
-      <div class="card mb-3">
+  {# ── add practice ────────────────────────────────────────────────────
+     A native <dialog>: modal behaviour, focus trapping and Esc-to-close come
+     from the browser, with no framework to load or go out of date. #}
+  <dialog id="addPractice"
+          style="border:none;border-radius:8px;padding:0;width:min(34rem,92vw);
+                 box-shadow:0 10px 40px rgba(0,0,0,.2)">
+    <form method="POST" action="/admin/connectors/{{ conn.id }}/members">
+      <div class="card mb-0">
         <div class="card-header">
-          <h3 class="card-title">Connector</h3>
+          <h3 class="card-title">Add a practice</h3>
         </div>
         <div class="card-body">
-          <dl class="datagrid">
-            <div class="datagrid-item">
-              <div class="datagrid-title">Environment</div>
-              <div class="datagrid-content">
-                <span class="badge bg-{{ 'red' if env == 'production' else 'azure' }}-lt">{{ env }}</span>
-              </div>
-            </div>
-            <div class="datagrid-item">
-              <div class="datagrid-title">Connector ID</div>
-              <div class="datagrid-content font-monospace" style="font-size:.72rem">{{ conn.id }}</div>
-            </div>
-            <div class="datagrid-item">
-              <div class="datagrid-title">Base URL</div>
-              <div class="datagrid-content font-monospace" style="font-size:.75rem">{{ base_url or '—' }}</div>
-            </div>
-            <div class="datagrid-item">
-              <div class="datagrid-title">Token URL</div>
-              <div class="datagrid-content font-monospace" style="font-size:.75rem">{{ auth_url or '—' }}</div>
-            </div>
-            <div class="datagrid-item">
-              <div class="datagrid-title">Endpoints</div>
-              <div class="datagrid-content">
-                <span class="badge bg-{{ 'orange' if source == 'override' else 'green' }}-lt">
-                  {{ 'host override' if source == 'override' else 'from constants.py' }}
-                </span>
-              </div>
-            </div>
-            <div class="datagrid-item">
-              <div class="datagrid-title">Credentials</div>
-              <div class="datagrid-content">
-                {% if has_credentials %}
-                <span class="badge bg-green-lt">configured</span>
-                {% else %}
-                <span class="badge bg-secondary-lt">none needed</span>
-                {% endif %}
-              </div>
-            </div>
-          </dl>
-          {% if has_credentials %}
-          <div class="text-secondary mt-2" style="font-size:.82rem">
-            Encrypted at rest, never displayed. Shared by all {{ members|length }}
-            member{{ '' if members|length == 1 else 's' }} and by one cached OAuth token.
+          <div class="mb-3">
+            <label class="form-label required">Practice name</label>
+            <input type="text" name="name" class="form-control" required
+                   placeholder="Downtown Clinic">
+            <small class="form-hint">Yours, for finding it in this list.</small>
+          </div>
+
+          {% for f in fields %}
+          <div class="mb-3">
+            <label class="form-label {% if f.required %}required{% endif %}">{{ f.label }}</label>
+            <input type="{{ f.input | default('text') }}" name="{{ f.name }}"
+                   class="form-control" placeholder="{{ f.placeholder | default('') }}"
+                   {% if f.required %}required{% endif %}>
+            {% if f.help %}<small class="form-hint">{{ f.help }}</small>{% endif %}
+          </div>
+          {% endfor %}
+
+          {% if fields %}
+          <div class="text-secondary" style="font-size:.82rem">
+            {{ vendor }} issues this identifier when they enable the practice on
+            your application — it is in the onboarding email, or your account
+            contact can confirm it. The wrong value authenticates fine and then
+            returns nothing, so check it before saving.
           </div>
           {% endif %}
         </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header"><h3 class="card-title">Calling it</h3></div>
-        <div class="card-body">
-          <pre class="mb-0 p-2 bg-dark-lt rounded" style="white-space:pre-wrap;font-size:.72rem">GET /v1/members/{% if members %}{{ members[0].id }}{% else %}{member_id}{% endif %}/patients/{id}</pre>
-          <div class="text-secondary mt-2" style="font-size:.82rem">
-            The member id is the only identifier a caller sends. EHR, credentials
-            and endpoints are all derived from it.
-          </div>
+        <div class="card-footer d-flex">
+          <button type="button" class="btn btn-link"
+                  onclick="document.getElementById('addPractice').close()">Cancel</button>
+          <button type="submit" class="btn btn-primary ms-auto">Add practice</button>
         </div>
       </div>
-    </div>
+    </form>
+  </dialog>
 
-  </div>
+  <script>
+  (function () {
+    const dlg = document.getElementById('addPractice');
+    // Clicking the backdrop closes it — the dialog element itself is the only
+    // thing inside the hit area, so anything outside its box is the backdrop.
+    dlg.addEventListener('click', function (e) {
+      const r = dlg.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right ||
+          e.clientY < r.top  || e.clientY > r.bottom) dlg.close();
+    });
+  })();
+  </script>
+
 </div>
 {% endblock %}

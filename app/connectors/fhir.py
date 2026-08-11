@@ -12,7 +12,7 @@ Vendor deviations do NOT belong here. If eClinicalWorks puts an MRN somewhere
 odd, that goes in `eclinicalworks/mapping.py` — this file stays vendor-neutral,
 which is the only reason it can be shared.
 """
-from app.core.canonical import Patient
+from app.schemas import Patient
 
 # FHIR's administrative-gender value set already matches our canonical
 # vocabulary, so this is a pass-through with an unknown-value guard.

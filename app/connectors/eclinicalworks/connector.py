@@ -14,7 +14,7 @@ import logging
 
 from app.connectors import fhir
 from app.core import tokens
-from app.core.canonical import Page, Patient, PatientQuery
+from app.schemas import Page, Patient, PatientQuery
 from app.core.ports import ConnCtx, Connector
 from app.core.registry import register
 from app.errors import InvalidRequest, NotFound, UpstreamError
@@ -51,14 +51,15 @@ class ECWConnector(Connector):
     async def search_patients(self, ctx: ConnCtx, query: PatientQuery) -> Page[Patient]:
         params = mapping.search_params(query)
 
-        # An unfiltered Patient search would walk the whole practice. Refuse it
-        # here rather than forwarding a request that times out or returns
-        # thousands of charts.
-        if set(params) <= {"_count"}:
+        # eCW rejects an unfiltered Patient search, and only understands
+        # `name` (optionally with `birthdate`). Say what is usable rather than
+        # forwarding a request the vendor answers with an opaque 400.
+        if "name" not in params:
             raise InvalidRequest(
-                "eClinicalWorks patient search needs at least one of: "
-                "first_name, last_name, dob, mrn, email, phone.",
-                ehr="eclinicalworks",
+                "eClinicalWorks patient search needs a name — pass first_name "
+                "and/or last_name. `dob` may be added to narrow it, but cannot "
+                "be used on its own.",
+                ehr="eclinicalworks", supported=list(mapping.SUPPORTED_SEARCH),
             )
 
         body = await api.search_patients(ctx, params)
@@ -67,9 +68,11 @@ class ECWConnector(Connector):
             raise UpstreamError(f"eClinicalWorks: {problem}", ehr="eclinicalworks")
 
         resources = fhir.entries(body, "Patient")
+        # eCW forbids `_count`, so the page size is applied here. Without this
+        # a broad name returns every match the practice holds.
         return Page[Patient](
-            items=[mapping.to_patient(r) for r in resources],
-            total=fhir.total(body),
+            items=[mapping.to_patient(r) for r in resources[:query.limit]],
+            total=fhir.total(body) or len(resources),
         )
 
     # ── health ───────────────────────────────────────────────────────────

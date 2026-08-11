@@ -19,6 +19,8 @@ Rules the forms enforce:
   * secrets are write-only — never listed, never rendered back
 """
 import hashlib
+import pathlib
+import re
 import uuid
 
 from sqladmin import Admin, BaseView, ModelView, expose
@@ -51,6 +53,76 @@ from app.settings import settings
 
 ENV_CHOICES = [(e, ENV_LABELS.get(e, e)) for e in ("sandbox", "production")]
 
+# Connectors that exist in the registry but must never be offered as if they
+# were a vendor you could onboard. `demo` synthesises patients for any id — it
+# is how the test suite and a local checkout work without credentials, so it
+# stays on disk and stays registered; it just has no business sitting next to
+# athenahealth on a screen headed "ready to use".
+#
+# Hiding rather than deleting is the whole point: every tenant in the test
+# suite is built on it.
+HIDDEN_EHRS = {"demo"}
+
+# Practices per page on a connector. Small on purpose: the table is a place to
+# find one practice, not to read all of them.
+MEMBER_PAGE_SIZE = 5
+
+# ── EHR marks ───────────────────────────────────────────────────────────
+# Status colours are spoken for elsewhere (green = ready, red = production), so
+# identity draws from a separate family. A vendor that shared a hue with
+# "production" would read as a warning.
+_TINTS = ("blue", "azure", "indigo", "purple", "cyan", "teal")
+_LOGO_DIR = pathlib.Path(__file__).parent / "static" / "ehr"
+_LOGO_SUFFIXES = {".svg", ".png", ".webp", ".jpg", ".jpeg"}
+
+
+def _logo_files() -> dict[str, str]:
+    """{ehr key -> filename} for logos on disk. One listdir, not one stat per
+    vendor, and re-read each render so dropping a file in takes effect without
+    a restart."""
+    try:
+        return {
+            p.stem: p.name
+            for p in _LOGO_DIR.iterdir()
+            if p.suffix.lower() in _LOGO_SUFFIXES
+        }
+    except OSError:
+        return {}
+
+
+def _initials(label: str, ehr: str) -> str:
+    """Two characters that still look like the name they came from.
+
+    Parentheticals go first — "Cerbo (MD HQ)" should read Ce, not C(.
+    """
+    clean = re.sub(r"\(.*?\)", " ", label)
+    words = [w for w in clean.split() if w[:1].isalnum()]
+    if len(words) >= 2:
+        return words[0][0] + words[1][0]
+    if words:
+        # Keep the case as written: eClinicalWorks -> eC, not EC.
+        return words[0][:2]
+    return ehr[:2].upper()
+
+
+def ehr_mark(ehr: str, logos: dict[str, str] | None = None) -> dict:
+    """How to draw one EHR's mark, wherever it appears.
+
+    A real logo wins when someone has dropped one into app/static/ehr/;
+    otherwise a monogram tinted from the key. Deterministic on purpose — a
+    vendor keeps the same colour on the picker, the list and the detail page,
+    and that consistency is what makes a monogram read as identity instead of
+    decoration.
+    """
+    logos = _logo_files() if logos is None else logos
+    label = display_name(ehr)
+    digest = hashlib.sha256(ehr.encode()).hexdigest()
+    return {
+        "logo": f"/static/ehr/{logos[ehr]}" if ehr in logos else "",
+        "initials": _initials(label, ehr),
+        "tint": _TINTS[int(digest[:8], 16) % len(_TINTS)],
+    }
+
 
 def _fingerprint(client_id: str | None) -> str:
     """Identifies an EHR *application* without storing its credential.
@@ -61,6 +133,28 @@ def _fingerprint(client_id: str | None) -> str:
     random fingerprint so any number of them can coexist.
     """
     return hashlib.sha256((client_id or uuid.uuid4().hex).encode()).hexdigest()
+
+
+async def _drop_tokens(connection_id: str) -> None:
+    """Forget every cached OAuth token for a connection.
+
+    `invalidate_all()` clears the auth bundles but not `token:*`, so without
+    this an edit that changes credentials, environment or endpoints leaves a
+    token minted against the OLD ones in play for the rest of its TTL — the
+    edit appears to do nothing until it expires.
+
+    Matches both the shared key and the per-member ones.
+    """
+    from app.core import cache
+
+    try:
+        client = cache.client()
+        keys = [k async for k in client.scan_iter(
+            match=f"token:{connection_id}*", count=500)]
+        if keys:
+            await client.delete(*keys)
+    except Exception:
+        pass
 
 
 class AdminAuth(AuthenticationBackend):
@@ -140,9 +234,15 @@ class Connectors(BaseView):
             )).scalars())
             org_count = (await s.execute(
                 select(func.count()).select_from(Organization))).scalar()
+
+        # Keyed by ehr so the template can draw a row's mark without calling
+        # into Python — and computed once per EHR, not once per row.
+        logos = _logo_files()
+        marks = {c.ehr: {**ehr_mark(c.ehr, logos), "label": display_name(c.ehr)}
+                 for c in conns}
         return await self._tpl(
             request, "connectors_list.html",
-            connections=conns, org_count=org_count,
+            connections=conns, org_count=org_count, marks=marks,
             deleted=request.query_params.get("deleted"),
         )
 
@@ -153,21 +253,40 @@ class Connectors(BaseView):
         app_type = request.query_params.get("app_type") or ""
         env = request.query_params.get("env") or ""
 
+        # A hand-typed ?ehr=demo lands back on the picker rather than opening a
+        # form for something the list does not offer.
+        if ehr in HIDDEN_EHRS:
+            ehr = ""
+
         async with SessionLocal() as s:
             orgs = list((await s.execute(
                 select(Organization).order_by(Organization.name))).scalars())
 
-        # Split the list honestly: an EHR with endpoints but no connector
-        # package can be configured ahead of the code landing, but it will 501
-        # until then — so say which is which rather than offering one flat list.
+        # ONE alphabetical list, not three buckets. Whether a connector package
+        # has been written is a property of a vendor, not a category a person
+        # should have to shop in — so it travels on the row as a state and the
+        # list stays in the order someone would actually look for a name.
         from app.core import registry
 
         built = set(registry.names())
-        usable = [e for e in known_ehrs() if has_endpoints(e)]
+        logos = _logo_files()
+        vendors = sorted(
+            (
+                {
+                    "key": e,
+                    "label": display_name(e),
+                    "ready": e in built,          # connector package exists
+                    "available": has_endpoints(e),  # vendor URLs are recorded
+                    **ehr_mark(e, logos),
+                }
+                for e in known_ehrs()
+                if e not in HIDDEN_EHRS
+            ),
+            key=lambda v: v["label"].lower(),
+        )
         ctx: dict = {
-            "ready": [(e, display_name(e)) for e in usable if e in built],
-            "pending": [(e, display_name(e)) for e in usable if e not in built],
-            "no_endpoints": [display_name(e) for e in known_ehrs() if not has_endpoints(e)],
+            "vendors": vendors,
+            "ready_count": sum(1 for v in vendors if v["ready"]),
             "ehr": ehr, "orgs": orgs,
             "connector_built": ehr in built,
             "error": request.query_params.get("error"),
@@ -186,10 +305,16 @@ class Connectors(BaseView):
                 except Exception:
                     resolved = {}
             ctx.update({
-                "vendor": display_name(ehr), "app_type": app_type, "env": env,
+                "vendor": display_name(ehr), "mark": ehr_mark(ehr, logos),
+                "app_type": app_type, "env": env,
                 "app_type_choices": [(a, APP_TYPE_LABELS.get(a, a)) for a in types],
                 "env_choices": [(e, ENV_LABELS.get(e, e)) for e in envs],
-                "fields": connection_fields(ehr),
+                # Creating asks for the MINIMUM that makes a connector work.
+                # Optional fields (an overridable scope, say) have a working
+                # default, so putting them here only adds a box to skip — they
+                # live on the edit page, where refining an existing connector
+                # is the whole point.
+                "fields": [f for f in connection_fields(ehr) if f.get("required")],
                 "keypair": needs_keypair(ehr),
                 "resolved": resolved,
             })
@@ -209,6 +334,10 @@ class Connectors(BaseView):
         def fail(msg: str) -> RedirectResponse:
             return RedirectResponse(f"{base}&error={msg}", status_code=303)
 
+        if ehr in HIDDEN_EHRS:
+            return RedirectResponse(
+                "/admin/connectors/new?error=That EHR cannot be registered here.",
+                status_code=303)
         if ehr not in known_ehrs():
             return fail("Choose an EHR.")
         if not has_endpoints(ehr):
@@ -283,9 +412,16 @@ class Connectors(BaseView):
         await invalidate_jwks()
         return RedirectResponse(f"/admin/connectors/{new_id}?created=1", status_code=303)
 
-    # ── detail (+ practices inline) ──────────────────────────────────────
-    @expose("/connectors/{connection_id}", methods=["GET"], identity="connector_detail")
-    async def detail(self, request: Request):
+    # ── edit ─────────────────────────────────────────────────────────────
+    @expose("/connectors/{connection_id}/edit", methods=["GET"],
+            identity="connector_edit")
+    async def edit(self, request: Request):
+        """The same form as `new`, minus the parts that cannot move.
+
+        The EHR is fixed: changing it would leave credentials, endpoints and
+        every member's identifiers describing a different vendor. Delete and
+        re-create instead — that is the honest operation.
+        """
         connection_id = request.path_params["connection_id"]
         async with SessionLocal() as s:
             conn = (await s.execute(
@@ -295,8 +431,232 @@ class Connectors(BaseView):
             )).scalar_one_or_none()
             if conn is None:
                 return RedirectResponse("/admin/connectors", status_code=303)
-            members = sorted(conn.members, key=lambda m: m.name)
+            orgs = list((await s.execute(
+                select(Organization).order_by(Organization.name))).scalars())
+
+        types = app_types(conn.ehr)
+        app_type = request.query_params.get("app_type") or conn.app_type
+        if app_type not in types:
+            app_type = conn.app_type
+        envs = envs_for(conn.ehr, app_type)
+        env = request.query_params.get("env") or conn.env
+        if env not in envs:
+            env = conn.env if conn.env in envs else (envs[0] if envs else "")
+
+        try:
+            resolved = urls_for(conn.ehr, app_type, env)
+        except Exception:
+            resolved = {}
+
+        # Secrets are never rendered back, so the form shows only WHETHER each
+        # one is set. That is enough to know if leaving it blank is safe.
+        secrets = conn.secrets or {}
+        config = conn.config or {}
+        fields = []
+        for spec in connection_fields(conn.ehr):
+            fields.append({
+                **spec,
+                "current": "" if spec.get("secret") else config.get(spec["name"], ""),
+                "is_set": bool(secrets.get(spec["name"]) if spec.get("secret")
+                               else config.get(spec["name"])),
+            })
+
+        return await self._tpl(
+            request, "connector_edit.html",
+            conn=conn, orgs=orgs, vendor=display_name(conn.ehr),
+            app_type=app_type, env=env,
+            app_type_choices=[(a, APP_TYPE_LABELS.get(a, a)) for a in types],
+            env_choices=[(e, ENV_LABELS.get(e, e)) for e in envs],
+            fields=fields, resolved=resolved,
+            member_count=len(conn.members),
+            has_key=bool(secrets.get("private_key")),
+            error=request.query_params.get("error"),
+        )
+
+    @expose("/connectors/{connection_id}/edit", methods=["POST"],
+            identity="connector_update")
+    async def update(self, request: Request):
+        connection_id = request.path_params["connection_id"]
+        form = await request.form()
+
+        def fail(msg: str) -> RedirectResponse:
+            return RedirectResponse(
+                f"/admin/connectors/{connection_id}/edit?error={msg}", status_code=303)
+
+        async with SessionLocal() as s:
+            conn = await s.get(Connection, connection_id)
+            if conn is None:
+                return RedirectResponse("/admin/connectors", status_code=303)
+
+            ehr = conn.ehr
+            org_id = str(form.get("org_id") or "")
+            app_type = str(form.get("app_type") or conn.app_type)
+            env = str(form.get("env") or conn.env)
+            label = str(form.get("label") or "").strip()
+
+            if app_type not in app_types(ehr):
+                return fail(f"{display_name(ehr)} has no '{app_type}' application type.")
+            if env not in envs_for(ehr, app_type):
+                return fail(
+                    f"{display_name(ehr)} has no '{env}' environment for a "
+                    f"'{app_type}' application."
+                )
+
+            org = await s.get(Organization, org_id) if org_id else None
+            if org is None:
+                return fail("Choose an organization.")
+
+            # A SECRET left blank keeps its stored value — it was never shown,
+            # so a blank field means "unchanged", not "erase". A non-secret is
+            # prefilled with its current value, so blank there IS a clear.
+            values, missing = {}, []
+            for spec in connection_fields(ehr):
+                raw = str(form.get(spec["name"]) or "").strip()
+                already = bool((conn.secrets or {}).get(spec["name"])
+                               if spec.get("secret")
+                               else (conn.config or {}).get(spec["name"]))
+                if spec.get("secret"):
+                    if raw:
+                        values[spec["name"]] = raw
+                    elif spec.get("required") and not already:
+                        missing.append(spec["label"])
+                else:
+                    if spec.get("required") and not raw:
+                        missing.append(spec["label"])
+                    values[spec["name"]] = raw
+            if missing:
+                return fail("Required: " + ", ".join(missing))
+
+            new_config, new_secrets = split_fields(ehr, values, "connection")
+
+            config = {**(conn.config or {}), **new_config}
+            for spec in connection_fields(ehr):
+                if not spec.get("secret") and not values.get(spec["name"]):
+                    config.pop(spec["name"], None)
+            # Merged, not replaced: `private_key` and `previous_private_key`
+            # live here too and are owned by the signing-key screens.
+            secrets = {**(conn.secrets or {}), **new_secrets}
+
+            client_id = secrets.get("client_id")
+            fingerprint = (_fingerprint(client_id) if client_id
+                           else conn.credential_fingerprint)
+
+            dupe = (await s.execute(select(Connection).where(
+                Connection.organization_id == org.id,
+                Connection.ehr == ehr,
+                Connection.credential_fingerprint == fingerprint,
+                Connection.id != conn.id,
+            ))).scalar_one_or_none()
+            if dupe:
+                return fail(
+                    f"These exact {display_name(ehr)} credentials are already "
+                    f"registered for {org.name} as '{dupe.label}'."
+                )
+
+            base_override = str(form.get("base_url_override") or "").strip()
+            auth_override = str(form.get("auth_url_override") or "").strip()
+
+            # Anything that changes WHICH vendor endpoint we call, or WHAT we
+            # authenticate with, makes the cached token wrong.
+            reauth = (
+                bool(new_secrets)
+                or app_type != conn.app_type
+                or env != conn.env
+                or base_override != conn.base_url_override
+                or auth_override != conn.auth_url_override
+            )
+
+            conn.organization_id = org.id
+            conn.label = label or conn.label or f"{display_name(ehr)} {env}"
+            conn.app_type = app_type
+            conn.env = env
+            conn.config = config
+            conn.secrets = secrets
+            conn.credential_fingerprint = fingerprint
+            conn.base_url_override = base_override
+            conn.auth_url_override = auth_override
+            conn.auth_kind = "none" if not secrets else "client_credentials"
+            conn.active = form.get("active") is not None
+            await s.commit()
+
+        from app.api.wellknown import invalidate as invalidate_jwks
+        from app.core.config_cache import invalidate_all
+
+        await invalidate_all()
+        await invalidate_jwks()
+        if reauth:
+            await _drop_tokens(connection_id)
+        return RedirectResponse(
+            f"/admin/connectors/{connection_id}?updated=1", status_code=303)
+
+    # ── bulk delete ──────────────────────────────────────────────────────
+    @expose("/connectors/delete", methods=["POST"], identity="connectors_bulk_delete")
+    async def bulk_delete(self, request: Request):
+        """Delete the connectors ticked on the list page.
+
+        Registered before the `{connection_id}` routes so `/connectors/delete`
+        is never read as a connector id.
+        """
+        form = await request.form()
+
+        ids = []
+        for raw in form.getlist("ids"):
+            try:
+                ids.append(uuid.UUID(str(raw)))
+            except ValueError:
+                continue      # a hand-edited form must not 500 the page
+        if not ids:
+            return RedirectResponse("/admin/connectors", status_code=303)
+
+        async with SessionLocal() as s:
+            rows = list((await s.execute(
+                select(Connection).where(Connection.id.in_(ids))
+            )).scalars())
+            for conn in rows:
+                await s.delete(conn)          # members cascade
+            await s.commit()
+        removed = len(rows)
+
+        from app.api.wellknown import invalidate as invalidate_jwks
+        from app.core.config_cache import invalidate_all
+
+        await invalidate_all()
+        await invalidate_jwks()
+        for conn in rows:
+            await _drop_tokens(str(conn.id))
+        return RedirectResponse(
+            f"/admin/connectors?deleted={removed}", status_code=303)
+
+    # ── detail (+ practices inline) ──────────────────────────────────────
+    @expose("/connectors/{connection_id}", methods=["GET"], identity="connector_detail")
+    async def detail(self, request: Request):
+        connection_id = request.path_params["connection_id"]
+        async with SessionLocal() as s:
+            conn = (await s.execute(
+                select(Connection).where(Connection.id == connection_id)
+                .options(selectinload(Connection.organization))
+            )).scalar_one_or_none()
+            if conn is None:
+                return RedirectResponse("/admin/connectors", status_code=303)
             has_credentials = bool((conn.secrets or {}).get("client_id"))
+
+            # Paged in SQL, not in Python: a connector with a thousand
+            # practices should send five rows to the browser, not a thousand.
+            total_members = (await s.execute(
+                select(func.count()).select_from(Member)
+                .where(Member.connection_id == conn.id)
+            )).scalar() or 0
+            pages = max(1, -(-total_members // MEMBER_PAGE_SIZE))   # ceil
+            try:
+                page = int(request.query_params.get("page") or 1)
+            except ValueError:
+                page = 1
+            page = min(max(page, 1), pages)
+            members = list((await s.execute(
+                select(Member).where(Member.connection_id == conn.id)
+                .order_by(Member.name)
+                .offset((page - 1) * MEMBER_PAGE_SIZE).limit(MEMBER_PAGE_SIZE)
+            )).scalars())
 
         env = "production" if conn.env == "production" else "sandbox"
         try:
@@ -304,25 +664,21 @@ class Connectors(BaseView):
         except Exception:
             resolved = {}
 
-        from app.core import keys, registry
+        from app.core import registry
 
-        jwks_url = scoped_jwks_url = kid = None
+        jwks_url = None
         if (conn.secrets or {}).get("private_key"):
             root = str(request.base_url).rstrip("/")
             # One URL registered with every vendor. `kid` on each assertion
             # still selects the right key out of the shared document.
             jwks_url = f"{root}/all-known-jwks"
-            scoped_jwks_url = f"{root}/.well-known/jwks/{conn.id}.json"
-            try:
-                kid = keys.thumbprint(conn.secrets["private_key"])
-            except Exception:
-                kid = None
 
         return await self._tpl(
             request, "connector_detail.html",
-            jwks_url=jwks_url, scoped_jwks_url=scoped_jwks_url, kid=kid,
-            rotating=bool((conn.secrets or {}).get("previous_private_key")),
+            jwks_url=jwks_url,
             conn=conn, members=members, env=env,
+            total_members=total_members, page=page, pages=pages,
+            page_size=MEMBER_PAGE_SIZE,
             connector_built=conn.ehr in set(registry.names()),
             needs_tenant=needs_tenant(conn.ehr),
             vendor=display_name(conn.ehr), resolved=resolved,
@@ -330,12 +686,16 @@ class Connectors(BaseView):
             auth_url=conn.auth_url_override or resolved.get("auth_url", ""),
             source="override" if conn.base_url_override else "constants",
             fields=member_fields(conn.ehr),
+            mark=ehr_mark(conn.ehr),
+            # `practice_id` is a column name, not something to show a person.
+            # Fall back to the raw key so a config entry with no field spec
+            # still renders instead of disappearing.
+            field_labels={f["name"]: f["label"] for f in member_fields(conn.ehr)},
             has_credentials=has_credentials,
             error=request.query_params.get("error"),
             created=request.query_params.get("created"),
+            updated=request.query_params.get("updated"),
             added=request.query_params.get("added"),
-            rotated=request.query_params.get("rotated"),
-            retired=request.query_params.get("retired"),
         )
 
     @expose("/connectors/{connection_id}/members", methods=["POST"],
@@ -399,12 +759,23 @@ class Connectors(BaseView):
         # console is never pre-loaded with identifiers.
         samples = sandbox_samples(ctx.ehr, ctx.env)
 
+        # Every clinical write for this practice went through a job row, so
+        # they are the practice's history. Capped — this is a recent-activity
+        # view, not an audit log.
+        async with SessionLocal() as s:
+            jobs = list((await s.execute(
+                select(Job).where(Job.member_id == member.id)
+                .order_by(Job.created_at.desc()).limit(25)
+            )).scalars())
+
         return await self._tpl(
             request, "member_detail.html",
             member=member, conn=member.connection,
-            org=member.connection.organization, ctx=ctx,
+            org=member.connection.organization, ctx=ctx, jobs=jobs,
             vendor=display_name(ctx.ehr), ops=ops, samples=samples,
             source="override" if member.connection.base_url_override else "constants",
+            # `practice_id` is a column name; show the vendor's own wording.
+            field_labels={f["name"]: f["label"] for f in member_fields(ctx.ehr)},
             has_credentials=bool(ctx.secrets.get("client_id")),
         )
 
@@ -505,7 +876,7 @@ class Connectors(BaseView):
 
         from app.context import RequestCtx, set_ctx
         from app.core import registry
-        from app.core.canonical import PatientQuery, Window
+        from app.schemas import PatientQuery, Window
         from app.errors import ZError
 
         cid = request.path_params["connection_id"]
@@ -573,60 +944,12 @@ class Connectors(BaseView):
         await invalidate_all()
         return RedirectResponse(f"/admin/connectors/{connection_id}", status_code=303)
 
-    @expose("/connectors/{connection_id}/rotate-key", methods=["POST"],
-            identity="connector_rotate_key")
-    async def rotate_key(self, request: Request):
-        """Mint a new signing key, keeping the old one published.
-
-        Both keys stay in the JWKS during the overlap, so assertions signed
-        with either verify while the vendor re-fetches. Dropping the old key
-        immediately would 401 every call until they poll again.
-        """
-        from app.core import keys
-
-        cid = request.path_params["connection_id"]
-        async with SessionLocal() as s:
-            conn = await s.get(Connection, cid)
-            if conn is None:
-                return RedirectResponse("/admin/connectors", status_code=303)
-            secrets = dict(conn.secrets or {})
-            if secrets.get("private_key"):
-                secrets["previous_private_key"] = secrets["private_key"]
-            secrets["private_key"] = keys.generate_private_pem()
-            conn.secrets = secrets
-            await s.commit()
-
-        from app.api.wellknown import invalidate as invalidate_jwks
-        from app.core.config_cache import invalidate_all
-
-        await invalidate_all()
-        await invalidate_jwks()
-        return RedirectResponse(f"/admin/connectors/{cid}?rotated=1", status_code=303)
-
-    @expose("/connectors/{connection_id}/retire-key", methods=["POST"],
-            identity="connector_retire_key")
-    async def retire_key(self, request: Request):
-        """Drop the previous key once the vendor has picked up the new one."""
-        cid = request.path_params["connection_id"]
-        async with SessionLocal() as s:
-            conn = await s.get(Connection, cid)
-            if conn is not None:
-                secrets = dict(conn.secrets or {})
-                secrets.pop("previous_private_key", None)
-                conn.secrets = secrets
-                await s.commit()
-        from app.api.wellknown import invalidate as invalidate_jwks
-        from app.core.config_cache import invalidate_all
-
-        await invalidate_all()
-        await invalidate_jwks()
-        return RedirectResponse(f"/admin/connectors/{cid}?retired=1", status_code=303)
-
     @expose("/connectors/{connection_id}/delete", methods=["POST"],
             identity="connector_delete")
     async def delete(self, request: Request):
+        connection_id = request.path_params["connection_id"]
         async with SessionLocal() as s:
-            conn = await s.get(Connection, request.path_params["connection_id"])
+            conn = await s.get(Connection, connection_id)
             if conn is not None:
                 await s.delete(conn)      # members cascade
                 await s.commit()
@@ -637,6 +960,7 @@ class Connectors(BaseView):
         # A deleted connector's key must stop being published immediately,
         # not linger until the cache TTL expires.
         await invalidate_jwks()
+        await _drop_tokens(connection_id)
         return RedirectResponse("/admin/connectors?deleted=1", status_code=303)
 
 

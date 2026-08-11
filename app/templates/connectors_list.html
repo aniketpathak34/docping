@@ -5,6 +5,12 @@
   <div class="col">
     <div class="page-pretitle">Setup</div>
     <h2 class="page-title">EHR Connectors</h2>
+    {% if connections %}
+    <div class="text-secondary mt-1">
+      {{ connections|length }} connector{{ '' if connections|length == 1 else 's' }}
+      · one per EHR application you have registered with a vendor
+    </div>
+    {% endif %}
   </div>
   <div class="col-auto">
     <a href="/admin/connectors/new" class="btn btn-primary">
@@ -14,17 +20,22 @@
 </div>
 {% endblock %}
 
+{% import "_ehr_mark.html" as em %}
 {% block content %}
 <div class="col-12 d-block w-100">
 
-  {% if deleted %}<div class="alert alert-success">Connector deleted.</div>{% endif %}
+  {% if deleted %}
+  <div class="alert alert-success">
+    {{ deleted }} connector{{ '' if deleted == '1' else 's' }} deleted.
+  </div>
+  {% endif %}
 
   {% if not connections %}
   <div class="card">
     <div class="card-body">
       <div class="empty">
         <div class="empty-title">No connectors yet</div>
-        <p class="empty-subtitle text-muted">
+        <p class="empty-subtitle text-secondary">
           A connector holds one EHR application's credentials. Members (practices)
           are added inside it.
         </p>
@@ -42,58 +53,159 @@
   </div>
 
   {% else %}
+  <form method="POST" action="/admin/connectors/delete" id="bulkForm">
   <div class="card">
+
+    {# Hidden until something is ticked: a destructive control sitting in view
+       above a list of rows is an invitation to a mistake. #}
+    <div class="card-body border-bottom py-2 d-none" id="bulkBar">
+      <div class="d-flex align-items-center">
+        <span class="text-secondary"><strong id="bulkCount">0</strong> selected</span>
+        <div class="ms-auto btn-list">
+          <button type="button" class="btn btn-sm btn-link" id="bulkClear">Clear</button>
+          <button type="submit" class="btn btn-sm btn-danger" id="bulkDelete">Delete selected</button>
+        </div>
+      </div>
+    </div>
+
     <div class="table-responsive">
       <table class="table table-vcenter card-table">
         <thead>
           <tr>
+            <th class="w-1">
+              <input type="checkbox" class="form-check-input m-0" id="selectAll"
+                     aria-label="Select all connectors">
+            </th>
             <th>Connector</th>
             <th>Organization</th>
             <th>EHR</th>
-            <th class="text-center">Members</th>
-            <th></th>
+            <th>Environment</th>
+            <th class="text-end">Members</th>
+            <th class="w-1"></th>
           </tr>
         </thead>
         <tbody>
           {% for c in connections %}
           <tr>
             <td>
-              <a href="/admin/connectors/{{ c.id }}" class="text-reset">
+              <input type="checkbox" class="form-check-input m-0 rowCheck"
+                     name="ids" value="{{ c.id }}"
+                     data-label="{{ c.label or c.ehr }}"
+                     data-members="{{ c.members|length }}"
+                     aria-label="Select {{ c.label or c.ehr }}">
+            </td>
+            <td>
+              <a href="/admin/connectors/{{ c.id }}" class="text-reset d-block">
                 <strong>{{ c.label or c.ehr }}</strong>
               </a>
-              <div class="text-secondary font-monospace" style="font-size:.72rem">{{ c.id }}</div>
+              {# Kept for log correlation, but quiet enough not to compete with
+                 the name. Click copies it — nobody retypes a uuid. #}
+              <code class="text-secondary" style="font-size:.7rem;cursor:pointer"
+                    title="Click to copy"
+                    onclick="navigator.clipboard.writeText('{{ c.id }}');
+                             this.textContent='copied';
+                             setTimeout(()=>this.textContent='{{ c.id }}',1000)"
+                >{{ c.id }}</code>
             </td>
             <td>{{ c.organization.name }}</td>
             <td>
-              {{ c.ehr }}
-              <div class="text-secondary">{{ c.app_type }}</div>
+              {# The vendor's own name and mark, not the internal key — the
+                 key is what the URL carries, not what a person reads. #}
+              <div class="d-flex align-items-center">
+                {{ em.mark(marks[c.ehr], 28) }}
+                <div class="ms-2">
+                  {{ marks[c.ehr].label }}
+                  <div class="text-secondary">{{ c.app_type }}</div>
+                </div>
+              </div>
             </td>
             <td>
-              <span class="badge bg-{{ 'red' if c.env == 'production' else 'azure' }}-lt">
-                {{ c.env }}
-              </span>
-            </td>
-            <td class="text-center">
-              {% if c.members %}
-              <span class="badge bg-green-lt">{{ c.members|length }}</span>
+              {# Only production is badged. If every row carries colour, colour
+                 stops meaning anything — and the one that matters is "this is
+                 live patient data". #}
+              {% if c.env == 'production' %}
+              <span class="badge bg-red-lt">{{ c.env }}</span>
               {% else %}
-              <span class="badge bg-orange-lt">0</span>
+              <span class="text-secondary">{{ c.env }}</span>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if c.members %}
+              {{ c.members|length }}
+              {% else %}
+              {# A connector with no practices cannot serve a call yet, so this
+                 is the one number worth flagging. #}
+              <a href="/admin/connectors/{{ c.id }}" class="text-secondary">Add one</a>
               {% endif %}
             </td>
             <td class="w-1">
-              <a href="/admin/connectors/{{ c.id }}" class="btn btn-sm">Open</a>
+              <div class="btn-list flex-nowrap justify-content-end">
+                <a href="/admin/connectors/{{ c.id }}/edit"
+                   class="btn btn-sm btn-outline-secondary">Edit</a>
+                <a href="/admin/connectors/{{ c.id }}"
+                   class="btn btn-sm btn-outline-primary">Open</a>
+              </div>
             </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    <div class="card-footer text-secondary" style="font-size:.8125rem">
+      Several connectors for the same EHR are fine — a separate vendor app per
+      business line is normal. Only re-registering identical credentials is rejected.
+    </div>
   </div>
+  </form>
 
-  <p class="text-secondary mt-3 mb-0" style="font-size:.85rem">
-    Several connectors for the same EHR are fine — a separate vendor app per
-    business line is normal. Only re-registering identical credentials is rejected.
-  </p>
+  <script>
+  (function () {
+    const form  = document.getElementById('bulkForm');
+    const all   = document.getElementById('selectAll');
+    const bar   = document.getElementById('bulkBar');
+    const count = document.getElementById('bulkCount');
+    const rows  = () => Array.from(form.querySelectorAll('.rowCheck'));
+    const ticked = () => rows().filter(c => c.checked);
+
+    function sync() {
+      const n = ticked().length;
+      count.textContent = n;
+      bar.classList.toggle('d-none', n === 0);
+      all.checked = n > 0 && n === rows().length;
+      // Neither all nor none — the checkbox should say so rather than lie.
+      all.indeterminate = n > 0 && n < rows().length;
+    }
+
+    all.addEventListener('change', () => {
+      rows().forEach(c => { c.checked = all.checked; });
+      sync();
+    });
+    rows().forEach(c => c.addEventListener('change', sync));
+    document.getElementById('bulkClear').addEventListener('click', () => {
+      rows().forEach(c => { c.checked = false; });
+      sync();
+    });
+
+    form.addEventListener('submit', function (e) {
+      const chosen = ticked();
+      if (!chosen.length) { e.preventDefault(); return; }
+      // Name what is about to go, and how many practices go with it. "Delete 3
+      // connectors?" hides the part that actually hurts.
+      const members = chosen.reduce((t, c) => t + Number(c.dataset.members || 0), 0);
+      const names = chosen.map(c => '  • ' + c.dataset.label).join('\n');
+      const tail = members
+        ? '\n\nThis also deletes ' + members + ' member' + (members === 1 ? '' : 's') +
+          '. Any API call naming one will stop working.'
+        : '';
+      if (!confirm('Delete ' + chosen.length + ' connector' +
+                   (chosen.length === 1 ? '' : 's') + '?\n\n' + names + tail)) {
+        e.preventDefault();
+      }
+    });
+
+    sync();
+  })();
+  </script>
   {% endif %}
 
 </div>

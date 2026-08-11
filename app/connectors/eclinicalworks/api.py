@@ -69,7 +69,8 @@ async def search_patients(ctx: ConnCtx, params: dict):
 async def ping_practice(ctx: ConnCtx):
     """Cheapest call proving the practice id works with these credentials.
 
-    A single-row search: 200 (even empty) means the practice is reachable;
-    401/403 means the credentials are fine but this practice is not theirs.
+    A name search that matches nothing: an empty 200 Bundle means the practice
+    is reachable. It cannot be an unfiltered or `_count`-limited request —
+    eCW rejects both, which would make a healthy connector look broken.
     """
-    return await _get(ctx, "/Patient", params={"_count": 1})
+    return await _get(ctx, "/Patient", params={"name": "zzzzhealthcheck"})

@@ -115,7 +115,7 @@ async def test_unknown_sex_code_maps_to_none_not_a_wrong_guess():
 # ── guardrails ──────────────────────────────────────────────────────────
 
 async def test_search_without_criteria_is_rejected_before_any_vendor_call():
-    from app.core.canonical import PatientQuery
+    from app.schemas import PatientQuery
     from app.core.ports import ConnCtx
     from app.errors import InvalidRequest
 
@@ -451,14 +451,24 @@ async def test_production_is_never_prefilled():
         assert sandbox_samples(ehr, "prod") == {}
 
 
-async def test_every_connector_with_samples_declares_them_in_constants():
+async def test_sample_blocks_are_well_formed():
+    """`patient_ids` is OPTIONAL — a vendor whose ids are opaque and
+    practice-scoped (eCW) publishes none, because a dropdown of ids that 404
+    is worse than an empty box. When present it must be a list of strings."""
     from app.core import registry
     from app.core.constants import sandbox_samples
 
     for ehr in registry.names():
         samples = sandbox_samples(ehr, "sandbox")
-        if samples:
-            assert isinstance(samples.get("patient_ids"), list)
+        if not samples:
+            continue
+        ids = samples.get("patient_ids")
+        if ids is not None:
+            assert isinstance(ids, list)
+            assert all(isinstance(i, str) and i for i in ids)
+        search = samples.get("patient_search")
+        if search is not None:
+            assert isinstance(search, dict) and search
 
 
 # ── environment lives on the connector ──────────────────────────────────
@@ -583,3 +593,39 @@ async def test_missing_tenant_fails_with_a_clear_message():
     }})
     with pytest.raises(InvalidRequest, match="needs a tenant"):
         scope.ctx("m-1")
+
+
+# ── sandbox data lives apart from the endpoint registry ─────────────────
+
+async def test_sandbox_data_is_not_mixed_into_the_endpoint_registry():
+    """Two things that change at completely different rates.
+
+    EHR_REGISTRY is vendor endpoint facts — they change when a vendor changes
+    them, and a diff there deserves scrutiny. SANDBOX_DATA is test data that
+    changes whenever a sandbox is reloaded. Mixed together, a routine data
+    refresh reads like an endpoint change.
+    """
+    from app.core.constants import EHR_REGISTRY, SANDBOX_DATA
+
+    for ehr, entry in EHR_REGISTRY.items():
+        assert "sandbox_samples" not in entry, f"{ehr} still carries sample data"
+    assert {"athena", "eclinicalworks"} <= set(SANDBOX_DATA)
+
+
+async def test_sandbox_data_is_defined_exactly_once():
+    """A second assignment later in the file silently overwrites the first —
+    which happened, and left every vendor but athena without samples."""
+    import pathlib
+    import re
+
+    src = (pathlib.Path(__file__).parent.parent
+           / "app" / "core" / "constants.py").read_text()
+    assert len(re.findall(r"^SANDBOX_DATA\b", src, re.M)) == 1
+
+
+async def test_every_sandbox_entry_names_a_known_ehr():
+    """A typo'd key would silently give that vendor no prefill at all."""
+    from app.core.constants import SANDBOX_DATA, known_ehrs
+
+    unknown = set(SANDBOX_DATA) - set(known_ehrs())
+    assert not unknown, f"sandbox data for unknown EHRs: {unknown}"

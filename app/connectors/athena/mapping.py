@@ -10,7 +10,7 @@ The quirks this vendor has:
   * `zip`, `address1`, `patientid` — vendor field names, never leaked outward
   * phone numbers arrive as bare digits
 """
-from app.core.canonical import Patient
+from app.schemas import Patient
 
 # athena's `sex` -> the canonical vocabulary. An unknown code maps to None
 # rather than a guess: a wrong gender is worse than a missing one.

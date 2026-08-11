@@ -53,8 +53,15 @@ zbridge/
 ├── docker-compose.yml        api + postgres + redis. `make up` and it runs.
 ├── Dockerfile                python:3.12-slim, non-root, no build tools at runtime
 ├── Makefile                  up / down / logs / test / shell / fmt
-├── requirements.txt          11 packages. Deliberately small.
+├── pytest.ini                pytest rootdir — must stay here
 ├── .env.example              every knob, documented
+│
+├── requirements/
+│   ├── base.txt              runtime packages. Deliberately small.
+│   └── dev.txt               test tooling, layered on base
+│
+├── docs/                     this file and anything else long-form
+├── .local/                   local-only scratch (saved API keys). Gitignored.
 │
 ├── app/
 │   ├── main.py               FastAPI app. Lifespan opens the pools, mounts
@@ -66,7 +73,13 @@ zbridge/
 │   ├── context.py            RequestCtx in a contextvar: request_id, tenant_id,
 │   │                         deadline. Never a global list.
 │   ├── models.py             FOUR tables. tenant, connection, api_key, job.
-│   ├── schemas.py            Request/response Pydantic models.
+│   ├── schemas/              EVERY Pydantic model, and the only place they
+│   │                         are defined. Import from the package:
+│   │                             from app.schemas import Envelope, Patient
+│   │   ├── common.py         shared building blocks (Coding, Page)
+│   │   ├── resources.py      canonical clinical shapes — read AND written
+│   │   ├── request.py        what a caller sends (filters, queries)
+│   │   └── response.py       what a caller gets back (Envelope, …)
 │   ├── security.py           API-key/JWT verify → TenantScope dependency.
 │   ├── admin.py              SQLAdmin. CRUD for the four tables, secrets masked.
 │   │

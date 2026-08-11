@@ -8,15 +8,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /srv
 
-# Requirements first — this layer caches until requirements.txt changes.
-COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Requirements first — this layer caches until a requirements file changes.
+COPY requirements ./requirements
+RUN pip install --no-cache-dir -r requirements/base.txt
 
 # Dev/test tooling is baked in only when asked for, so the production image
 # stays lean but `make test` works after any rebuild.
 ARG INSTALL_DEV=false
 RUN if [ "$INSTALL_DEV" = "true" ]; then \
-      pip install --no-cache-dir -r requirements-dev.txt; \
+      pip install --no-cache-dir -r requirements/dev.txt; \
     fi
 
 COPY app ./app

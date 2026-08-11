@@ -33,6 +33,7 @@ from app.errors import (
     UpstreamAuthFailed,
     UpstreamError,
     UpstreamRateLimited,
+    UpstreamRejected,
     UpstreamUnavailable,
 )
 from app.settings import settings
@@ -121,8 +122,13 @@ def _raise_for(status: int, body: Any, url: str) -> None:
     if status >= 500:
         raise UpstreamError(f"Vendor error ({status}).", detail=detail)
     if status >= 400:
-        # A 4xx is our request's fault. Never retried.
-        raise UpstreamError(f"Vendor rejected the request ({status}).", detail=detail)
+        # Our request is wrong, so repeating it verbatim can only produce the
+        # same answer. UpstreamRejected is deliberately NOT in _RETRYABLE —
+        # raising UpstreamError here (which is) meant a single bad patient id
+        # fired four identical requests at a slow vendor and burned the whole
+        # request deadline.
+        raise UpstreamRejected(f"Vendor rejected the request ({status}).",
+                               detail=detail)
 
 
 def _short(body: Any, limit: int = 300) -> str:
@@ -160,8 +166,16 @@ async def request(
         for attempt in range(attempts):
             # A vendor call never gets more time than the request has left.
             budget_ms = min(rctx.remaining_ms(), settings.vendor_timeout_ms)
-            if budget_ms <= 50:
-                raise Timeout("Request deadline exhausted before the vendor replied.")
+            # Below this there is no point starting: a connect alone costs
+            # more, so the attempt would fail on the clock rather than on the
+            # vendor, and report a misleading few-hundred-millisecond timeout.
+            floor_ms = min(settings.vendor_connect_ms, 1000)
+            if budget_ms < floor_ms:
+                raise Timeout(
+                    f"{ctx.ehr} did not answer within the {rctx.deadline_ms}ms "
+                    f"request budget (attempt {attempt + 1}).",
+                    ehr=ctx.ehr, attempts=attempt + 1,
+                )
 
             try:
                 resp = await client().request(
@@ -178,7 +192,10 @@ async def request(
                 return body
 
             except httpx.TimeoutException as e:
-                last = Timeout(f"{ctx.ehr} did not respond in {budget_ms}ms.")
+                last = Timeout(
+                    f"{ctx.ehr} did not respond in {budget_ms}ms.",
+                    ehr=ctx.ehr, attempt=attempt + 1,
+                )
                 last.__cause__ = e
             except httpx.HTTPError as e:
                 last = UpstreamUnavailable(f"Could not reach {ctx.ehr}.")
@@ -194,7 +211,13 @@ async def request(
                 # retrying in lockstep and re-hammering a recovering vendor.
                 backoff = min(2.0, 0.2 * (2 ** attempt))
                 delay = random.uniform(0, backoff)
-                if delay * 1000 > rctx.remaining_ms():
+                # Stop when what is left could not fit another attempt. Without
+                # this the remaining budget is spent on tries too short to
+                # succeed, and the caller is told the vendor "did not respond
+                # in 194ms" when it was really given ten seconds.
+                if (delay * 1000) + floor_ms > rctx.remaining_ms():
+                    log.info("giving up on %s: %sms left, too little to retry",
+                             ctx.ehr, rctx.remaining_ms())
                     break
                 log.info("retry %s/%s ehr=%s in %.0fms rid=%s",
                          attempt + 1, attempts - 1, ctx.ehr, delay * 1000, rctx.request_id)

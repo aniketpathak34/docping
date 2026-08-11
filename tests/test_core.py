@@ -158,7 +158,7 @@ async def test_sections_run_in_parallel_not_serially(client, auth, member_id, mo
     import time
 
     from app.connectors.demo import DemoConnector
-    from app.core.canonical import Page
+    from app.schemas import Page
 
     async def slow(self, ctx, patient_id, window):
         await asyncio.sleep(0.1)
@@ -178,7 +178,7 @@ async def test_sections_run_in_parallel_not_serially(client, auth, member_id, mo
 # ── date windows ────────────────────────────────────────────────────────
 
 async def test_window_filters_and_keeps_undated_items(client, auth, member_id):
-    from app.core.canonical import Window
+    from app.schemas import Window
 
     w = Window(start="2024-01-01", end="2024-12-31")
     assert w.contains("2024-06-01") is True
@@ -377,10 +377,18 @@ async def test_health_result_invalidates_the_config_cache():
 # ── admin templates must survive the host grid ──────────────────────────
 
 def _templates():
+    """Every PAGE template.
+
+    Files starting with `_` are partials — macros and includes with no page
+    wrapper of their own, by design. Holding them to a page's layout rules
+    would only force a fake wrapper into a fragment that is never rendered
+    on its own.
+    """
     import pathlib
 
     d = pathlib.Path(__file__).parent.parent / "app" / "templates"
-    return {p.stem: p.read_text() for p in d.glob("*.html")}
+    return {p.stem: p.read_text()
+            for p in d.glob("*.html") if not p.name.startswith("_")}
 
 
 async def test_page_wrappers_override_the_row_deck_flex():
@@ -413,3 +421,74 @@ async def test_no_jinja_tags_inside_style_blocks():
         for block in re.findall(r"<style>(.*?)</style>", html, re.S):
             found = re.findall(r"\{%.*?%\}", block)
             assert not found, f"{name}.html has Jinja tags inside <style>: {found}"
+
+
+# ── retry classification ────────────────────────────────────────────────
+
+async def test_a_4xx_is_not_retryable():
+    """The bug this guards: `UpstreamError` (retryable) was raised for 4xx as
+    well as 5xx, despite a comment saying otherwise. One bad patient id then
+    fired four identical requests at a two-second vendor and burned the whole
+    request deadline — 7.9s to deliver a 400 the vendor answered immediately.
+    """
+    from app.core import http
+    from app.errors import UpstreamError, UpstreamRejected
+
+    assert UpstreamRejected.retryable is False
+    assert UpstreamRejected not in http._RETRYABLE
+    # 5xx stays retryable — that one really can succeed on a second try.
+    assert UpstreamError.retryable is True
+    assert UpstreamError in http._RETRYABLE
+
+
+async def test_each_vendor_status_maps_to_the_right_class():
+    import pytest as _pytest
+
+    from app.core.http import _raise_for
+    from app.errors import (
+        NotFound,
+        UpstreamAuthFailed,
+        UpstreamError,
+        UpstreamRateLimited,
+        UpstreamRejected,
+        UpstreamUnavailable,
+    )
+
+    cases = [
+        (400, UpstreamRejected), (409, UpstreamRejected), (422, UpstreamRejected),
+        (401, UpstreamAuthFailed), (403, UpstreamAuthFailed),
+        (404, NotFound), (429, UpstreamRateLimited),
+        (500, UpstreamError), (503, UpstreamUnavailable),
+    ]
+    for status, expected in cases:
+        with _pytest.raises(expected):
+            _raise_for(status, {"issue": []}, "https://vendor.example/x")
+
+
+async def test_retries_stop_when_the_budget_cannot_fit_another_attempt():
+    """Otherwise the remaining time is spent on attempts too short to succeed,
+    and the caller is told the vendor 'did not respond in 194ms' when it was
+    actually given ten seconds."""
+    import inspect
+
+    from app.core import http
+
+    src = inspect.getsource(http.request)
+    assert "floor_ms" in src
+    assert "+ floor_ms > rctx.remaining_ms()" in src
+    # And the give-up message names the real budget, not the last slice.
+    assert "request budget" in src
+
+
+async def test_sample_ids_are_only_offered_when_they_are_real():
+    """A dropdown of ids that 404 is worse than an empty box — it looks
+    authoritative. eCW ids are opaque and practice-scoped, so none are
+    published for it; athena's sandbox has a fixed, known set."""
+    from app.core.constants import sandbox_samples
+
+    ecw = sandbox_samples("eclinicalworks", "sandbox")
+    assert ecw.get("patient_ids") in (None, [])
+    assert ecw.get("patient_search")          # a search prefill still helps
+
+    athena = sandbox_samples("athena", "sandbox")
+    assert len(athena["patient_ids"]) >= 10

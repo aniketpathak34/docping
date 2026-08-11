@@ -14,7 +14,7 @@ list to maintain and nothing that can drift.
 import logging
 
 from app.core import tokens
-from app.core.canonical import Page, Patient, PatientQuery
+from app.schemas import Page, Patient, PatientQuery
 from app.core.ports import ConnCtx, Connector
 from app.core.registry import register
 from app.errors import InvalidRequest, NotFound

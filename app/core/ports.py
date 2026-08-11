@@ -13,7 +13,7 @@ implemented, and cannot silently implement something the matrix doesn't show.
 """
 from typing import Any
 
-from app.core.canonical import (
+from app.schemas import (
     Allergy,
     Appointment,
     Condition,

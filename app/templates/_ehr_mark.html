@@ -1,0 +1,21 @@
+{# An EHR's visual mark, one definition for every screen that shows one.
+
+   A dropped-in logo file wins; otherwise a monogram tinted from the EHR key.
+   `size` is in px so a list row can use a small mark and a card a larger one
+   without a second set of classes. #}
+{% macro mark(m, size=36) -%}
+<span class="d-inline-flex align-items-center justify-content-center flex-shrink-0
+             {% if not m.logo %}bg-{{ m.tint }}-lt text-{{ m.tint }}{% endif %}"
+      style="width:{{ size }}px;height:{{ size }}px;border-radius:{{ (size / 4.5)|round|int }}px;
+             {% if not m.logo %}font-weight:600;font-size:{{ (size * 0.36)|round(1) }}px;
+             letter-spacing:-.02em;{% else %}background:#fff;border:1px solid rgba(0,0,0,.06);{% endif %}"
+      aria-hidden="true">
+  {%- if m.logo -%}
+  <img src="{{ m.logo }}" alt=""
+       style="max-width:{{ (size * 0.78)|round|int }}px;max-height:{{ (size * 0.78)|round|int }}px;
+              object-fit:contain">
+  {%- else -%}
+  {{ m.initials }}
+  {%- endif -%}
+</span>
+{%- endmacro %}

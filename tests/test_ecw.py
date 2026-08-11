@@ -9,7 +9,7 @@ from app.connectors import fhir
 from app.connectors.eclinicalworks import ECWConnector
 from app.connectors.eclinicalworks import api as ecw_api
 from app.connectors.eclinicalworks import mapping
-from app.core.canonical import PatientQuery
+from app.schemas import PatientQuery
 from tests.helpers import connection as _conn
 from tests.helpers import member as _member
 from tests.helpers import scope as _scope
@@ -104,14 +104,35 @@ async def test_ecw_fallback_still_refuses_an_unlabelled_identifier():
     assert mapping.to_patient(resource).mrn is None
 
 
-async def test_search_uses_the_combined_name_parameter():
-    """eCW answers on `name`, not family/given — that is what the existing
-    bridge sends against this vendor in production."""
-    params = mapping.search_params(
-        PatientQuery(first_name="Marcus", last_name="Delgado", limit=10))
+async def test_search_sends_only_what_ecw_accepts():
+    """Verified against the live staging sandbox. Anything outside
+    {name, birthdate} comes back as an OperationOutcome 400, so sending a
+    parameter optimistically turns a good query into a failure.
+
+        _count      "Unsupported query parameter(s): _count"
+        family      "Does not know how to handle ... parameter [family]"
+        identifier  "Exception while invoking Patient Data Access Layer"
+    """
+    params = mapping.search_params(PatientQuery(
+        first_name="Marcus", last_name="Delgado", dob="1979-11-30",
+        mrn="MRN1", email="x@y.z", phone="555", limit=10))
+
+    assert set(params) == {"name", "birthdate"}
     assert params["name"] == "Marcus Delgado"
-    assert "family" not in params and "given" not in params
-    assert params["_count"] == 10
+    # The ones that would 400 the whole request:
+    for banned in ("_count", "family", "given", "identifier", "email", "phone"):
+        assert banned not in params
+
+
+async def test_paging_is_applied_locally_because_count_is_rejected():
+    """eCW forbids `_count`, so a broad name returns every match. The page
+    size has to be enforced on our side or a caller asking for 3 gets 50."""
+    import inspect
+
+    from app.connectors.eclinicalworks import connector
+
+    src = inspect.getsource(connector.ECWConnector.search_patients)
+    assert "[:query.limit]" in src
 
 
 async def test_dob_needs_no_conversion_unlike_athena():
@@ -119,14 +140,55 @@ async def test_dob_needs_no_conversion_unlike_athena():
     assert params["birthdate"] == "1988-02-09"
 
 
-async def test_unfiltered_search_is_refused_before_any_vendor_call():
+async def test_a_search_without_a_name_is_refused_before_any_vendor_call():
+    """eCW rejects both an unfiltered search and a birthdate-only one. Fail
+    with the usable message rather than relaying an opaque vendor 400."""
     from app.core.ports import ConnCtx
     from app.errors import InvalidRequest
 
     ctx = ConnCtx(org_id="o", connection_id="c", ehr="eclinicalworks",
                   config={"practice_id": "P1"})
-    with pytest.raises(InvalidRequest, match="at least one of"):
-        await ECWConnector().search_patients(ctx, PatientQuery())
+    for query in (PatientQuery(), PatientQuery(dob="1970-01-01")):
+        with pytest.raises(InvalidRequest, match="needs a name"):
+            await ECWConnector().search_patients(ctx, query)
+
+
+async def test_ecw_declares_the_scope_its_token_endpoint_requires():
+    """A scope-less assertion is answered with `invalid_client`, which reads
+    as a credential fault and sends you hunting the wrong thing. Note
+    `system/*.read` is rejected as invalid_scope — scopes are per resource."""
+    from app.core.constants import urls_for
+
+    for env in ("sandbox", "production"):
+        scope = urls_for("eclinicalworks", "system", env).get("scope")
+        assert scope, f"eCW/{env} has no scope; the token call will 401"
+        assert "*" not in scope
+
+
+async def test_scope_is_overridable_per_connector():
+    """What a vendor grants differs per registration, so the default must not
+    be the only option."""
+    from app.core.constants import connection_fields
+
+    names = [f["name"] for f in connection_fields("eclinicalworks")]
+    assert "scope" in names
+    scope_field = next(f for f in connection_fields("eclinicalworks")
+                       if f["name"] == "scope")
+    assert scope_field["required"] is False       # the default usually works
+
+
+async def test_the_health_ping_uses_a_query_ecw_accepts():
+    """An unfiltered or `_count` ping 400s, which would make every healthy
+    connector report itself broken."""
+    import inspect
+
+    from app.connectors.eclinicalworks import api
+
+    # Read the params the function actually sends, not its prose — a docstring
+    # that explains why `_count` is avoided would otherwise fail this.
+    src = inspect.getsource(api.ping_practice)
+    body = src[src.index("return await"):]
+    assert '"name"' in body and "_count" not in body
 
 
 async def test_missing_practice_id_is_a_clear_config_error():
@@ -146,8 +208,9 @@ async def test_ecw_uses_jwt_assertion_not_a_shared_secret():
 
     assert urls_for("eclinicalworks", "system", "sandbox")["auth_style"] == "jwt_assertion"
     names = [f["name"] for f in connection_fields("eclinicalworks")]
-    # Neither a shared secret NOR a pasted key: only the app id is typed.
-    assert names == ["client_id"]
+    # Neither a shared secret NOR a pasted key. `scope` is optional config,
+    # not a credential.
+    assert names == ["client_id", "scope"]
     assert "client_secret" not in names and "private_key" not in names
 
 
@@ -211,8 +274,10 @@ async def test_no_one_is_asked_to_paste_a_private_key():
     from app.core.constants import connection_fields, needs_keypair
 
     names = [f["name"] for f in connection_fields("eclinicalworks")]
-    assert names == ["client_id"]
-    assert "private_key" not in names
+    # Neither a shared secret NOR a pasted key. `scope` is optional config,
+    # not a credential.
+    assert names == ["client_id", "scope"]
+    assert "private_key" not in names and "client_secret" not in names
     assert needs_keypair("eclinicalworks") is True
     assert needs_keypair("athena") is False
 
@@ -371,14 +436,18 @@ async def test_a_vendor_can_select_our_key_out_of_a_shared_document():
 
 async def test_key_changes_invalidate_the_cached_document():
     """The document is cached for vendors that poll it, so every path that
-    creates, rotates, retires or deletes a key must bust it — otherwise a
-    rotated key stays unpublished until the TTL expires."""
+    creates, replaces or deletes a key must bust it — otherwise a new key
+    stays unpublished until the TTL expires.
+
+    Key changes moved to the Signing Keys screen, so its handlers are on this
+    list too."""
     import inspect
 
     from app import admin
 
-    for handler in (admin.Connectors.create, admin.Connectors.rotate_key,
-                    admin.Connectors.retire_key, admin.Connectors.delete):
+    for handler in (admin.Connectors.create, admin.Connectors.delete,
+                    admin.Connectors.bulk_delete, admin.SigningKeys.generate,
+                    admin.SigningKeys.import_key, admin.SigningKeys.remove):
         src = inspect.getsource(handler)
         assert "invalidate_jwks" in src, f"{handler.__name__} does not bust the JWKS cache"
 

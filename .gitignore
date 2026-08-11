@@ -3,8 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Local API keys — never commit
-.devkey
-.athenakey
+# Local dev artifacts — never commit
+.local/
 *.key
 stub/keys/*.pem

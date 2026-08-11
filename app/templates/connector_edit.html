@@ -1,0 +1,189 @@
+{% extends "sqladmin/layout.html" %}
+
+{% block content_header %}
+<div class="row align-items-center">
+  <div class="col">
+    <div class="page-pretitle">
+      <a href="/admin/connectors/{{ conn.id }}" class="text-reset">{{ conn.label or vendor }}</a>
+    </div>
+    <h2 class="page-title">Edit connector</h2>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="col-12 col-lg-9 d-block">
+
+  {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+  <form method="POST">
+
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">{{ vendor }} application</h3>
+        <div class="card-actions text-secondary" style="font-size:.85rem">
+          {{ member_count }} member{{ '' if member_count == 1 else 's' }}
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-12">
+            <label class="form-label">Name</label>
+            <input type="text" name="label" class="form-control"
+                   value="{{ conn.label }}" placeholder="{{ vendor }} — main billing group">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label required">Organization</label>
+            <select name="org_id" class="form-select" required>
+              {% for o in orgs %}
+              <option value="{{ o.id }}" {% if o.id == conn.organization_id %}selected{% endif %}>{{ o.name }}</option>
+              {% endfor %}
+            </select>
+            <small class="form-hint">
+              Moving this connector moves every member with it, into the other
+              organization's API keys.
+            </small>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label required">Application type</label>
+            <select name="app_type" class="form-select"
+                    onchange="location.href='?app_type='+this.value">
+              {% for value, label in app_type_choices %}
+              <option value="{{ value }}" {% if value==app_type %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label required">Environment</label>
+            <select name="env" class="form-select"
+                    onchange="location.href='?app_type={{ app_type }}&env='+this.value">
+              {% for value, label in env_choices %}
+              <option value="{{ value }}" {% if value==env %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-check">
+              <input type="checkbox" class="form-check-input" name="active"
+                     {% if conn.active %}checked{% endif %}>
+              <span class="form-check-label">Active</span>
+              <span class="form-check-description">
+                Turning this off stops the connector serving calls without
+                deleting it or its members. Reversible; deletion is not.
+              </span>
+            </label>
+          </div>
+        </div>
+
+        {% if env != conn.env or app_type != conn.app_type %}
+        <div class="alert alert-warning mt-3 mb-0">
+          This changes which vendor endpoints are used. Credentials issued for
+          <strong>{{ conn.app_type }} / {{ conn.env }}</strong> will not
+          authenticate against <strong>{{ app_type }} / {{ env }}</strong> —
+          re-validate each member after saving.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if fields %}
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">Credentials</h3>
+        <div class="card-actions text-secondary" style="font-size:.85rem">
+          shared by every member
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="row g-3">
+          {% for f in fields %}
+          <div class="col-md-6">
+            <label class="form-label {% if f.required and not f.secret %}required{% endif %}">
+              {{ f.label }}
+              {% if f.secret %}
+                {% if f.is_set %}<span class="badge bg-green-lt ms-1">set</span>
+                {% else %}<span class="badge bg-orange-lt ms-1">not set</span>{% endif %}
+              {% endif %}
+            </label>
+            <input type="{{ f.input | default('text') }}" name="{{ f.name }}"
+                   class="form-control" autocomplete="off"
+                   {% if not f.secret %}value="{{ f.current }}"{% endif %}
+                   placeholder="{% if f.secret and f.is_set %}leave blank to keep the current value{% else %}{{ f.placeholder | default('') }}{% endif %}"
+                   {% if f.required and not f.secret %}required{% endif %}>
+            {% if f.help %}<small class="form-hint">{{ f.help }}</small>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="mt-3 text-secondary" style="font-size:.85rem">
+          A stored secret is never displayed, so these fields start empty —
+          leave one blank and it keeps what it already has. Saving a new value
+          drops the cached vendor token so the next call re-authenticates.
+        </div>
+        {% if has_key %}
+        <div class="alert alert-info mt-3 mb-0">
+          This connector signs with a private key. Generate, rotate or import
+          one from <a href="/admin/signing-keys">Signing Keys</a> — key material
+          is not edited here.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# Collapsed: almost nobody needs a custom endpoint, so it should not be the
+       same size on the page as the fields everybody fills in. Open by default
+       only when this connector already has one set — otherwise it would be
+       hidden and in force at the same time. #}
+    <details class="card mb-3" {% if conn.base_url_override or conn.auth_url_override %}open{% endif %}>
+      <summary class="card-header" style="cursor:pointer">
+        <h3 class="card-title mb-0">Custom endpoints</h3>
+        <div class="card-actions">
+          {% if conn.base_url_override or conn.auth_url_override %}
+          <span class="badge bg-orange-lt">in use</span>
+          {% else %}
+          <span class="text-secondary" style="font-size:.8125rem">optional</span>
+          {% endif %}
+        </div>
+      </summary>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-12">
+            <label class="form-label">Base URL</label>
+            <input type="text" name="base_url_override" class="form-control font-monospace"
+                   style="font-size:.8rem" value="{{ conn.base_url_override }}"
+                   placeholder="{{ resolved.base_url or '—' }}">
+          </div>
+          <div class="col-12">
+            <label class="form-label">Token URL</label>
+            <input type="text" name="auth_url_override" class="form-control font-monospace"
+                   style="font-size:.8rem" value="{{ conn.auth_url_override }}"
+                   placeholder="{{ resolved.auth_url or '—' }}">
+          </div>
+        </div>
+        <div class="mt-3 text-secondary" style="font-size:.85rem">
+          Only for a private host or a proxy in front of {{ vendor }}. Leave
+          blank to use the standard URLs, shown greyed above.
+        </div>
+      </div>
+    </details>
+
+    <div class="btn-list mb-4">
+      <button type="submit" class="btn btn-primary">Save changes</button>
+      <a href="/admin/connectors/{{ conn.id }}" class="btn btn-link">Cancel</a>
+    </div>
+  </form>
+
+  <div class="card mb-4">
+    <div class="card-body">
+      <h3 class="card-title">EHR</h3>
+      <p class="text-secondary mb-0">
+        This connector is <strong>{{ vendor }}</strong> and that cannot be
+        changed. Its credentials, endpoints and every member's identifiers
+        describe this vendor — pointing them at another one would leave all
+        three wrong. Create a new connector instead.
+      </p>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

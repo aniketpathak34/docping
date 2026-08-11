@@ -1,19 +1,8 @@
-"""Patient endpoints.
-
-Every path starts with a member uuid:
-
-    /v1/members/{member_id}/patients/{patient_id}
-
-That one id resolves the EHR connection, the credentials, the endpoints and the
-vendor's practice identifier. Note what is NOT in any signature: an
-organisation id, an EHR name, a practice id, a URL. Those are derived, never
-sent — so a caller cannot name another organisation's data.
-"""
 from fastapi import APIRouter, Path, Query
 
 from app.context import get_ctx
 from app.core import registry
-from app.core.canonical import Envelope, Patient, PatientQuery
+from app.schemas import Envelope, Patient, PatientQuery
 from app.security import CurrentScope, Scope
 
 router = APIRouter(prefix="/v1/members/{member_id}", tags=["patients"])

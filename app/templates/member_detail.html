@@ -54,10 +54,40 @@
      The second rule only matches `.card`, so our `.zb-card` blocks were laid
      out side by side AND sized to their content — a narrow metadata column
      with dead space beside it. Reassert column stacking and full width here
-     rather than renaming everything to `.card` and inheriting its padding. */
+     rather than renaming everything to `.card` and inheriting its padding.
+
+     Both rules are load-bearing: without the second, the card is a flex item
+     with no basis and collapses to the width of its content. */
   .zb-page { display:flex; flex-direction:column; gap:1rem;
              width:100%; min-width:0; }
   .zb-page > .zb-card { width:100%; min-width:0; }
+
+  /* ── Tabs ────────────────────────────────────────────────────────────
+     Each view owns the full canvas, so nothing is squeezed to make room for
+     something you are not looking at. */
+  .zb-tabbar { display:flex; align-items:stretch; gap:.15rem;
+               border-bottom:1px solid #e5e7eb; padding:0 .5rem; }
+  .zb-tab { position:relative; border:0; background:transparent; cursor:pointer;
+            font-family:inherit; font-size:.85rem; font-weight:550; color:#6b7280;
+            padding:.7rem .85rem; border-radius:.4rem .4rem 0 0;
+            transition:color .14s ease, background .14s ease; }
+  .zb-tab:hover { color:#111827; background:#f9fafb; }
+  .zb-tab[aria-selected="true"] { color:#111827; font-weight:600; }
+  /* The underline is the selection — a filled tab competes with the content. */
+  .zb-tab[aria-selected="true"]::after {
+    content:""; position:absolute; left:.5rem; right:.5rem; bottom:-1px;
+    height:2px; border-radius:2px 2px 0 0; background:#3538cd; }
+  .zb-tabcount { display:inline-block; margin-left:.25rem; padding:0 .35rem;
+                 border-radius:999px; background:#eef2f6; color:#6b7280;
+                 font-size:.7rem; font-weight:600; vertical-align:1px; }
+  .zb-tabbar-end { margin-left:auto; display:flex; align-items:center; padding:.35rem 0; }
+
+  .zb-panel { display:none; }
+  .zb-panel.on { display:block; }
+
+  .zb-empty { padding:2.5rem 1.5rem; text-align:center; }
+  .zb-empty-t { font-size:.95rem; font-weight:600; color:#111827; margin-bottom:.35rem; }
+  .zb-empty-p { margin:0 auto; max-width:34rem; font-size:.85rem; color:#667085; }
 
   .zb-card { border:1px solid #e5e7eb; border-radius:.6rem; background:#fff;
              box-shadow:0 1px 2px rgba(16,24,40,.05); }
@@ -65,20 +95,37 @@
                   gap:.75rem; padding:.7rem 1.1rem; border-bottom:1px solid #f1f3f5; }
   .zb-card-title { font-size:.9rem; font-weight:600; margin:0; color:#111827; }
 
-  /* ── Zone 1: metadata spread horizontally, one line per value ──────── */
-  .zb-meta { display:grid; gap:1rem 2rem; padding:1.1rem;
-             grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); }
-  .zb-k { font-size:.66rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase;
-          color:#6b7280; margin-bottom:.25rem; white-space:nowrap; }
-  .zb-v { font-size:.875rem; color:#111827; font-weight:500;
-          display:flex; align-items:center; gap:.35rem; min-width:0; }
-  /* Long values stay on ONE line and ellipsis, rather than wrapping to four. */
-  .zb-v .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-  .zb-mono .t { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.78rem; }
-  .zb-copy { opacity:0; border:0; background:transparent; cursor:pointer; padding:.15rem;
+  /* ── Overview: plain rows ────────────────────────────────────────────
+     Label, value, hairline. No panel inside a panel, no code block, no
+     caption — the page title already says which practice this is. */
+  .zb-rows { margin:0; padding:.25rem 0; }
+  .zb-row { display:grid; grid-template-columns:11rem minmax(0,1fr); gap:1.25rem;
+            align-items:baseline; padding:.72rem 1.15rem;
+            border-bottom:1px solid #f4f5f7; }
+  .zb-row:last-child { border-bottom:0; }
+  .zb-row dt { font-size:.82rem; color:#6b7280; }
+  .zb-row dd { margin:0; font-size:.875rem; color:#111827; min-width:0;
+               word-break:break-word; }
+  .zb-row dd a { color:#3538cd; }
+  .zb-row dd a:hover { text-decoration:underline; }
+  .zb-row-id { display:flex; align-items:center; gap:.4rem;
+               font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+               font-size:.82rem; }
+  .zb-mono-v { font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+               font-size:.82rem; }
+
+  /* "Copy id" in the tab bar — always visible, since the id is the one value
+     people come to this page for. */
+  .zb-hero-copy { display:inline-flex; align-items:center; gap:.35rem;
+                  border:1px solid #d0d5dd; background:#fff; cursor:pointer;
+                  color:#344054; border-radius:.4rem; padding:.25rem .6rem;
+                  font-size:.78rem; font-weight:500; font-family:inherit; }
+  .zb-hero-copy:hover { background:#f9fafb; border-color:#98a2b3; }
+  .zb-hero-copy svg { width:13px; height:13px; }
+
+  .zb-copy { border:0; background:transparent; cursor:pointer; padding:.2rem;
              color:#98a2b3; border-radius:.25rem; line-height:0; flex:0 0 auto;
-             transition:opacity .12s ease,background .12s ease,color .12s ease; }
-  .zb-v:hover .zb-copy, .zb-copy:focus { opacity:1; }
+             transition:background .12s ease, color .12s ease; }
   .zb-copy:hover { background:#f3f4f6; color:#111827; }
   .zb-copy svg { width:13px; height:13px; }
 
@@ -112,16 +159,20 @@
   .zb-check-name { font-size:.82rem; font-weight:600; color:#111827; }
   .zb-check-detail { font-size:.78rem; color:#667085; margin-top:.05rem; max-width:34rem; }
 
-  /* ── Zone 2: playground — controls left, terminal fills the rest ───── */
-  .zb-play { display:flex; align-items:stretch; min-height:30rem; }
-  .zb-controls { flex:0 0 340px; padding:1.1rem; border-right:1px solid #f1f3f5;
-                 display:flex; flex-direction:column; gap:.9rem; }
+  /* ── Zone 2: playground — a tool, not the page.
+     Sized to a short result and left-aligned rather than stretched across the
+     window; a long response scrolls inside it instead of growing the page. */
+  .zb-play { display:flex; align-items:stretch; height:26rem; }
+  .zb-controls { flex:0 0 240px; padding:.85rem; border-right:1px solid #f1f3f5;
+                 display:flex; flex-direction:column; gap:.6rem; }
   .zb-term { flex:1 1 auto; min-width:0; display:flex; flex-direction:column;
              background:#0f1419; border-radius:0 0 .6rem 0; }
+  /* Expanded on demand, for the rare response worth reading in full. */
+  .zb-card.tall .zb-play { height:40rem; }
   @media (max-width:991px) {
-    .zb-play { flex-direction:column; }
+    .zb-play { flex-direction:column; height:auto; }
     .zb-controls { flex:1 1 auto; border-right:0; border-bottom:1px solid #f1f3f5; }
-    .zb-term { border-radius:0 0 .6rem .6rem; min-height:22rem; }
+    .zb-term { border-radius:0 0 .6rem .6rem; height:16rem; }
   }
   .zb-term-head { display:flex; align-items:center; justify-content:space-between;
                   gap:.5rem; padding:.5rem .85rem; border-bottom:1px solid #1f2933; }
@@ -146,124 +197,74 @@
 
 <div class="col-12 w-100 zb-page">
 
-  {# ── ZONE 1: configuration, full width, horizontal ─────────────────── #}
+  {# One panel, three tabs. Each view gets the whole canvas instead of
+     competing for it, and switching is client-side so a query result is not
+     thrown away when you look something up. #}
   <div class="zb-card">
-    <div class="zb-meta">
-      <div>
-        <div class="zb-k">Member ID</div>
-        <div class="zb-v zb-mono">
-          <span class="t" title="{{ member.id }}">{{ member.id }}</span>
-          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ member.id }}')">{{ copy_icon }}</button>
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">Organization</div>
-        <div class="zb-v"><span class="t">{{ org.name }}</span></div>
-      </div>
-      <div>
-        <div class="zb-k">Connector</div>
-        <div class="zb-v">
-          <span class="t"><a href="/admin/connectors/{{ conn.id }}">{{ conn.label or vendor }}</a></span>
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">EHR</div>
-        <div class="zb-v">
-          <span class="t">{{ ctx.ehr }} <span class="text-secondary">· {{ ctx.app_type }}</span></span>
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">Environment</div>
-        <div class="zb-v">
-          <span class="zb-pill zb-pill-{{ 'prod' if ctx.env == 'production' else 'sandbox' }}">{{ ctx.env }}</span>
-          <span class="text-secondary" style="font-size:.72rem">from connector</span>
-        </div>
-      </div>
-
-      {% for k, v in member.config.items() %}
-      <div>
-        <div class="zb-k">{{ k.replace('_', ' ') }}</div>
-        <div class="zb-v zb-mono">
-          <span class="t" title="{{ v }}">{{ v }}</span>
-          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ v }}')">{{ copy_icon }}</button>
-        </div>
-      </div>
-      {% endfor %}
-
-      <div>
-        <div class="zb-k">Base URL</div>
-        <div class="zb-v zb-mono">
-          <span class="t" title="{{ ctx.base_url }}">{{ ctx.base_url or '—' }}</span>
-          {% if ctx.base_url %}
-          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ ctx.base_url }}')">{{ copy_icon }}</button>
-          {% endif %}
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">Token URL</div>
-        <div class="zb-v zb-mono">
-          <span class="t" title="{{ ctx.auth_url }}">{{ ctx.auth_url or '—' }}</span>
-          {% if ctx.auth_url %}
-          <button class="zb-copy" title="Copy" onclick="cp(this,'{{ ctx.auth_url }}')">{{ copy_icon }}</button>
-          {% endif %}
-        </div>
-      </div>
-
-      <div>
-        <div class="zb-k">Endpoints</div>
-        <div class="zb-v">
-          <span class="zb-pill zb-pill-{{ 'warn' if source == 'override' else 'ok' }}">
-            {{ 'host override' if source == 'override' else 'constants.py' }}
-          </span>
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">Credentials</div>
-        <div class="zb-v">
-          {% if has_credentials %}<span class="zb-pill zb-pill-ok">configured</span>
-          {% else %}<span class="zb-pill zb-pill-muted">none needed</span>{% endif %}
-        </div>
-      </div>
-      <div>
-        <div class="zb-k">is_healthy</div>
-        <div class="zb-v">
-          <span class="zb-mono me-1" id="flagValue">
-            {%- if member.is_healthy is none -%}null
-            {%- elif member.is_healthy -%}true
-            {%- else -%}false{%- endif -%}
-          </span>
-          <span id="flagPill"
-                class="zb-pill zb-pill-{{ 'ok' if member.is_healthy else ('warn' if member.is_healthy is not none else 'muted') }}">
-            {% if member.is_healthy is none %}never validated
-            {% elif member.is_healthy %}healthy{% else %}unhealthy{% endif %}
-          </span>
-        </div>
+    <div class="zb-tabbar" role="tablist">
+      <button class="zb-tab" role="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button class="zb-tab" role="tab" data-tab="tryout" aria-selected="false">Try it out</button>
+      <button class="zb-tab" role="tab" data-tab="activity" aria-selected="false">
+        Activity{% if jobs %} <span class="zb-tabcount">{{ jobs|length }}</span>{% endif %}
+      </button>
+      <div class="zb-tabbar-end">
+        <button class="zb-hero-copy" onclick="cp(this,'{{ member.id }}')" title="Copy the id">
+          {{ copy_icon }}<span>Copy id</span>
+        </button>
       </div>
     </div>
 
-    <div class="zb-strip{% if member.health_message %} on{% endif %}" id="vstrip">
-      {% if member.health_message %}
-      <div class="zb-check">
-        <span class="zb-dot mt-1" style="background:#f04438"></span>
-        <div>
-          <div class="zb-check-name">Last check failed</div>
-          <div class="zb-check-detail">{{ member.health_message }}</div>
+    {# ── Overview ─────────────────────────────────────────────────── #}
+    <section class="zb-panel on" id="tab-overview" role="tabpanel">
+      {# Plain rows. Nothing here needs explaining, so nothing here explains
+         itself — the ids and settings, and that is all. #}
+      <dl class="zb-rows">
+        <div class="zb-row">
+          <dt>Member ID</dt>
+          <dd class="zb-row-id">
+            <span id="memberId">{{ member.id }}</span>
+            <button class="zb-copy" title="Copy" onclick="cp(this,'{{ member.id }}')">{{ copy_icon }}</button>
+          </dd>
         </div>
-      </div>
-      {% endif %}
-    </div>
-  </div>
+        {% for k, v in member.config.items() %}
+        <div class="zb-row">
+          <dt>{{ field_labels.get(k, k.replace('_', ' ')) }}</dt>
+          <dd class="zb-mono-v">{{ v }}</dd>
+        </div>
+        {% endfor %}
+        <div class="zb-row">
+          <dt>Connector</dt>
+          <dd><a href="/admin/connectors/{{ conn.id }}">{{ conn.label or vendor }}</a></dd>
+        </div>
+        <div class="zb-row">
+          <dt>EHR</dt>
+          <dd>{{ vendor }} <span class="text-secondary">· {{ ctx.app_type }}</span></dd>
+        </div>
+        <div class="zb-row">
+          <dt>Environment</dt>
+          <dd>{{ ctx.env }}</dd>
+        </div>
+        <div class="zb-row">
+          <dt>Credentials</dt>
+          <dd>{% if has_credentials %}Shared by this connector{% else %}None needed{% endif %}</dd>
+        </div>
+      </dl>
 
-  {# ── ZONE 2: playground, fills the remaining width ─────────────────── #}
-  <div class="zb-card">
-    <div class="zb-card-head">
-      <h3 class="zb-card-title">Try it out</h3>
-      <div class="d-flex align-items-center gap-2">
-        {% if samples %}<span class="zb-pill zb-pill-sandbox">sandbox data</span>{% endif %}
-        <span class="text-secondary" style="font-size:.78rem">runs the real connector</span>
+      <div class="zb-strip{% if member.health_message %} on{% endif %}" id="vstrip">
+        {% if member.health_message %}
+        <div class="zb-check">
+          <span class="zb-dot mt-1" style="background:#f04438"></span>
+          <div>
+            <div class="zb-check-name">Last check failed</div>
+            <div class="zb-check-detail">{{ member.health_message }}</div>
+          </div>
+        </div>
+        {% endif %}
       </div>
-    </div>
+    </section>
 
+    {# ── Try it out ───────────────────────────────────────────────── #}
+    <section class="zb-panel" id="tab-tryout" role="tabpanel">
     {% if not ops %}
     <div class="p-4 text-secondary">This connector implements no readable operations yet.</div>
     {% else %}
@@ -271,17 +272,17 @@
       <div class="zb-controls">
         <div>
           <div class="form-label-sm">Operation</div>
-          <select id="op" class="form-select" onchange="renderInputs()">
+          <select id="op" class="form-select form-select-sm" onchange="renderInputs()">
             {% for o in ops %}
             <option value="{{ o.key }}" data-inputs="{{ o.inputs|join(',') }}"
                     data-path="{{ o.path }}">{{ o.label }}</option>
             {% endfor %}
           </select>
         </div>
-        <div id="inputs" class="d-flex flex-column gap-3"></div>
-        <div class="d-flex gap-2 mt-auto pt-2">
-          <button class="btn btn-primary flex-fill" onclick="run()">Run query</button>
-          <button class="btn btn-outline-secondary" onclick="copyCurl(this)">cURL</button>
+        <div id="inputs" class="d-flex flex-column gap-2"></div>
+        <div class="d-flex gap-2 mt-auto pt-1">
+          <button class="btn btn-primary btn-sm flex-fill" onclick="run()">Run query</button>
+          <button class="btn btn-outline-secondary btn-sm" onclick="copyCurl(this)">cURL</button>
         </div>
       </div>
 
@@ -301,9 +302,42 @@
       </div>
     </div>
     {% endif %}
+    </section>
+
+    {# ── Activity ─────────────────────────────────────────────────── #}
+    <section class="zb-panel" id="tab-activity" role="tabpanel">
+      {% if jobs %}
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table mb-0">
+          <thead>
+            <tr><th>Operation</th><th>Status</th><th class="text-end">Attempts</th><th>When</th></tr>
+          </thead>
+          <tbody>
+            {% for j in jobs %}
+            <tr>
+              <td><span class="zb-mono-v">{{ j.op }}</span></td>
+              <td>
+                <span class="zb-pill zb-pill-{{ 'ok' if j.status == 'done' else ('warn' if j.status == 'failed' else 'muted') }}">{{ j.status }}</span>
+              </td>
+              <td class="text-end">{{ j.attempt }}</td>
+              <td class="text-secondary">{{ j.created_at.strftime('%b %d, %H:%M') }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="zb-empty">
+        <div class="zb-empty-t">Nothing yet</div>
+        <p class="zb-empty-p">
+          Clinical writes for this practice run as jobs and appear here — the
+          operation, whether it succeeded, and how many attempts it took.
+        </p>
+      </div>
+      {% endif %}
+    </section>
   </div>
 </div>
-
 <script>
 const CID = "{{ conn.id }}", MID = "{{ member.id }}";
 const LABELS = {patient_id:"Patient ID", last_name:"Last name",
@@ -370,13 +404,6 @@ async function validate() {
       </div>`).join("") +
       `<div class="zb-check"><div><div class="zb-check-detail">${esc(d.message || "")}</div></div></div>`;
 
-    // Keep the persisted flag on screen in sync with what was just written.
-    const fv = document.getElementById("flagValue"), fp = document.getElementById("flagPill");
-    if (fv) fv.textContent = String(d.is_healthy);
-    if (fp) {
-      fp.textContent = d.is_healthy ? "healthy" : "unhealthy";
-      fp.className = "zb-pill zb-pill-" + (d.is_healthy ? "ok" : "warn");
-    }
   } catch (e) {
     dot.classList.remove("pulse"); dot.style.background = "#f04438";
     document.getElementById("statusText").textContent = "Failing";
@@ -397,7 +424,12 @@ function renderInputs() {
       </select></div>`;
     }
     const val = SAMPLE_SEARCH[n] ? ` value="${esc(SAMPLE_SEARCH[n])}"` : "";
-    return `<div>${label}<input id="in-${n}" class="form-control"${val}></div>`;
+    // When a vendor publishes no known-good ids, say where one comes from
+    // rather than leaving an empty box that looks like a free guess.
+    const hint = (n === "patient_id" && !SAMPLE_IDS.length)
+      ? `<small class="form-hint">Run a patient search first, then paste an id from the result.</small>`
+      : "";
+    return `<div>${label}<input id="in-${n}" class="form-control"${val}>${hint}</div>`;
   }).join("");
 }
 
@@ -454,11 +486,36 @@ function copyCurl(btn) {
   btn.textContent = "copied"; setTimeout(() => btn.textContent = "cURL", 1200);
 }
 function expand(btn) {
-  const play = document.querySelector(".zb-play");
-  const tall = play.style.minHeight === "46rem";
-  play.style.minHeight = tall ? "" : "46rem";
-  btn.textContent = tall ? "Expand" : "Collapse";
+  // Toggles a class rather than an inline height: the panel's size is set in
+  // CSS (and differs on narrow screens), so an inline value would fight it.
+  const tall = btn.closest(".zb-card").classList.toggle("tall");
+  btn.textContent = tall ? "Collapse" : "Expand";
 }
+
+/* ── Tabs ───────────────────────────────────────────────────────────────
+   Switching hides panels rather than reloading, so a response you just ran
+   is still there when you come back from Overview. The hash makes a tab
+   linkable and survives a refresh. */
+const TABS = ["overview", "tryout", "activity"];
+
+function showTab(name, push) {
+  if (TABS.indexOf(name) === -1) name = "overview";
+  TABS.forEach(function (t) {
+    const panel = document.getElementById("tab-" + t);
+    const btn = document.querySelector('.zb-tab[data-tab="' + t + '"]');
+    if (panel) panel.classList.toggle("on", t === name);
+    if (btn) btn.setAttribute("aria-selected", String(t === name));
+  });
+  if (push && history.replaceState) history.replaceState(null, "", "#" + name);
+}
+
+document.querySelectorAll(".zb-tab").forEach(function (btn) {
+  btn.addEventListener("click", function () { showTab(btn.dataset.tab, true); });
+});
+window.addEventListener("hashchange", function () {
+  showTab(location.hash.replace("#", ""), false);
+});
+showTab(location.hash.replace("#", "") || "overview", false);
 
 renderInputs();
 </script>

@@ -1,0 +1,440 @@
+<title>Practice panel — four directions</title>
+
+<style>
+  /* Same tokens as the console mockup, so what you are comparing is the
+     STRUCTURE of each option, not four different palettes. */
+  :root {
+    --bg:#0A0E15; --surface:#11161F; --surface-2:#161C28; --surface-3:#1B2231;
+    --line:#1E2635; --line-strong:#2A3446;
+    --text:#E4E9F2; --text-dim:#A3AEC2; --text-muted:#6E7A8F;
+    --accent:#4C8DFF; --accent-wash:rgba(76,141,255,.10);
+    --key:#F5A524; --key-wash:rgba(245,165,36,.12);
+    --ok:#34D399; --ok-wash:rgba(52,211,153,.12);
+    --r-sm:6px; --r-md:9px; --r-lg:13px;
+    --sans: ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    --mono: ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+    --ring: 0 0 0 3px rgba(76,141,255,.28);
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size:14px; line-height:1.5;
+    -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums;
+  }
+  :focus-visible { outline:none; box-shadow:var(--ring); border-radius:var(--r-sm); }
+  @media (prefers-reduced-motion:reduce) {
+    *,*::before,*::after { transition-duration:.01ms !important; animation-duration:.01ms !important; }
+  }
+
+  .wrap { max-width:1180px; margin:0 auto; padding:40px 28px 64px; }
+
+  .lede { max-width:60ch; margin-bottom:36px; }
+  .eyebrow {
+    font-size:11px; font-weight:650; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--text-muted); margin-bottom:10px;
+  }
+  h1 { margin:0 0 10px; font-size:26px; font-weight:650; letter-spacing:-.022em; text-wrap:balance; }
+  .lede p { margin:0; color:var(--text-dim); font-size:14.5px; }
+
+  /* Two per row — each option renders at 396px, the real column width, so
+     nothing looks better here than it will in the app. */
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(430px,1fr)); gap:34px 30px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+
+  .opt { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .opt-head { display:flex; align-items:baseline; gap:9px; }
+  .opt-num {
+    font-family:var(--mono); font-size:11.5px; font-weight:700;
+    color:var(--accent); letter-spacing:.04em;
+  }
+  .opt-name { font-size:15.5px; font-weight:600; letter-spacing:-.01em; }
+  .opt-why { font-size:13px; color:var(--text-dim); margin:0; }
+  .opt-cost { font-size:12.5px; color:var(--text-muted); margin:0; }
+  .opt-cost b { color:#C9A227; font-weight:600; }
+
+  .stage { width:396px; max-width:100%; }
+
+  .panel {
+    background:var(--surface); border:1px solid var(--line);
+    border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden;
+  }
+  .phead {
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:11px 14px; border-bottom:1px solid var(--line);
+  }
+  .ptitle {
+    font-size:12px; font-weight:650; letter-spacing:.07em;
+    text-transform:uppercase; color:var(--text-dim);
+  }
+  .tool {
+    background:transparent; border:0; cursor:pointer; color:var(--text-muted);
+    font-family:var(--sans); font-size:11.5px; font-weight:500;
+    padding:4px 8px; border-radius:var(--r-sm);
+    transition:background .12s ease, color .12s ease;
+  }
+  .tool:hover { background:var(--surface-3); color:var(--text); }
+
+  /* ══ A · Request template ═══════════════════════════════════════════ */
+  .code {
+    margin:0; padding:15px 16px; background:#070A10;
+    border-bottom:1px solid var(--line);
+    font-family:var(--mono); font-size:12.5px; line-height:1.85;
+    white-space:pre-wrap; word-break:break-all; overflow-x:auto;
+  }
+  .c-verb { color:#86EFAC; font-weight:700; }
+  .c-path { color:var(--text-muted); }
+  .c-hdr  { color:#7DD3FC; }
+  .c-id {
+    color:var(--key); font-weight:600; background:var(--key-wash);
+    border-radius:3px; padding:1px 4px; box-shadow:0 0 0 1px rgba(245,165,36,.2);
+  }
+  .doc {
+    display:flex; gap:10px; padding:12px 16px; background:var(--surface-2);
+    border-bottom:1px solid var(--line);
+    font-size:12.5px; line-height:1.6; color:var(--text-dim);
+  }
+  .doc svg { width:14px; height:14px; flex:0 0 auto; margin-top:2px; color:var(--key); }
+  .doc em { color:var(--key); font-style:normal; font-weight:600; }
+  .facts { padding:6px 4px 8px; }
+  .fact {
+    display:grid; grid-template-columns:104px minmax(0,1fr); gap:12px;
+    align-items:baseline; padding:7px 12px; border-radius:var(--r-sm);
+    transition:background .12s ease;
+  }
+  .fact:hover { background:var(--surface-2); }
+  .fact dt { font-size:11.5px; color:var(--text-muted); }
+  .fact dd { margin:0; font-size:13px; min-width:0; }
+  .fact dd a { color:var(--accent); text-decoration:none; }
+  .fact dd a:hover { text-decoration:underline; }
+  .mono { font-family:var(--mono); font-size:12.5px; }
+  .keyval { color:var(--key); font-weight:600; }
+
+  /* ══ B · Credential card ════════════════════════════════════════════ */
+  .cred { padding:18px 16px 16px; position:relative; overflow:hidden; }
+  /* One ambient wash, top-left, so the card has a light source. */
+  .cred::before {
+    content:""; position:absolute; inset:-40% 40% 60% -20%;
+    background:radial-gradient(closest-side, rgba(245,165,36,.13), transparent 70%);
+    pointer-events:none;
+  }
+  .cred-label {
+    position:relative; font-size:10.5px; font-weight:650; letter-spacing:.1em;
+    text-transform:uppercase; color:var(--text-muted); margin-bottom:12px;
+  }
+  .cred-id {
+    position:relative; display:flex; align-items:center; gap:8px;
+    background:#070A10; border:1px solid var(--line-strong);
+    border-radius:var(--r-md); padding:10px 10px 10px 12px; margin-bottom:14px;
+  }
+  .cred-id code {
+    flex:1 1 auto; min-width:0; font-family:var(--mono); font-size:12.5px;
+    font-weight:600; color:var(--key); word-break:break-all; line-height:1.5;
+  }
+  .cred-copy {
+    flex:0 0 auto; display:inline-flex; align-items:center; gap:6px;
+    background:var(--surface-2); border:1px solid var(--line-strong);
+    color:var(--text-dim); border-radius:var(--r-sm); padding:5px 9px;
+    font-size:11.5px; font-weight:550; cursor:pointer;
+    transition:background .14s ease, color .14s ease;
+  }
+  .cred-copy:hover { background:var(--surface-3); color:var(--text); }
+  .cred-chips { position:relative; display:flex; flex-wrap:wrap; gap:6px; }
+  .chip {
+    display:inline-flex; align-items:center; gap:6px;
+    background:var(--surface-2); border:1px solid var(--line);
+    border-radius:999px; padding:4px 10px; font-size:12px; color:var(--text-dim);
+  }
+  .chip b { color:var(--text); font-weight:550; }
+  .chip .mono { font-size:11.5px; }
+  .cred-note {
+    position:relative; margin:14px 0 0; padding-top:12px;
+    border-top:1px dashed var(--line-strong);
+    font-size:12.5px; color:var(--text-muted); line-height:1.6;
+  }
+  .cred-note em { color:var(--key); font-style:normal; font-weight:600; }
+
+  /* ══ C · Spec sheet ═════════════════════════════════════════════════ */
+  .sheet { padding:0; }
+  .srow {
+    display:grid; grid-template-columns:118px minmax(0,1fr);
+    border-bottom:1px solid var(--line); align-items:baseline;
+  }
+  .srow:last-child { border-bottom:0; }
+  .srow dt {
+    padding:9px 14px; font-family:var(--mono); font-size:11px;
+    letter-spacing:.03em; text-transform:uppercase; color:var(--text-muted);
+    border-right:1px solid var(--line); background:#0D121B; height:100%;
+  }
+  .srow dd {
+    margin:0; padding:9px 14px; font-family:var(--mono); font-size:12.5px;
+    color:var(--text-dim); min-width:0; word-break:break-all;
+  }
+  .srow.hero { background:rgba(245,165,36,.05); }
+  .srow.hero dt { color:#C9A227; background:rgba(245,165,36,.06); }
+  .srow.hero dd { color:var(--key); font-weight:600; font-size:12.5px; }
+  .srow dd a { color:var(--accent); text-decoration:none; }
+  .srow dd a:hover { text-decoration:underline; }
+  .sfoot {
+    padding:10px 14px; border-top:1px solid var(--line);
+    background:var(--surface-2); font-size:12px; color:var(--text-muted);
+    line-height:1.6;
+  }
+  .ok-dot { color:var(--ok); }
+
+  /* ══ D · Derivation chain ═══════════════════════════════════════════ */
+  .chain { padding:16px 16px 14px; }
+  .chain-top {
+    display:flex; align-items:flex-start; gap:11px; margin-bottom:2px;
+  }
+  .chain-bullet {
+    flex:0 0 auto; width:22px; height:22px; border-radius:50%;
+    background:var(--key-wash); border:1px solid rgba(245,165,36,.45);
+    display:grid; place-items:center; margin-top:1px;
+  }
+  .chain-bullet span {
+    width:7px; height:7px; border-radius:50%; background:var(--key);
+    box-shadow:0 0 8px rgba(245,165,36,.7);
+  }
+  .chain-k {
+    font-size:10.5px; font-weight:650; letter-spacing:.09em;
+    text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;
+  }
+  .chain-id {
+    font-family:var(--mono); font-size:13px; font-weight:600;
+    color:var(--key); word-break:break-all; line-height:1.5;
+  }
+  .chain-copy {
+    background:transparent; border:0; cursor:pointer; color:var(--text-muted);
+    font-size:11.5px; padding:2px 6px; border-radius:var(--r-sm);
+    margin-left:-6px; margin-top:2px;
+  }
+  .chain-copy:hover { background:var(--surface-3); color:var(--text); }
+
+  /* The spine IS the argument: everything below hangs off the id above. */
+  .chain-list { margin:0; padding:0 0 0 10px; border-left:1px dashed var(--line-strong); }
+  .chain-row {
+    display:grid; grid-template-columns:96px minmax(0,1fr);
+    gap:10px; align-items:baseline; position:relative;
+    padding:8px 10px 8px 16px; border-radius:var(--r-sm);
+    transition:background .12s ease;
+  }
+  .chain-row:hover { background:var(--surface-2); }
+  .chain-row::before {
+    content:""; position:absolute; left:0; top:50%; width:10px; height:1px;
+    background:var(--line-strong);
+  }
+  .chain-row dt { font-size:11.5px; color:var(--text-muted); }
+  .chain-row dd { margin:0; font-size:13px; min-width:0; }
+  .chain-row dd a { color:var(--accent); text-decoration:none; }
+  .chain-row dd a:hover { text-decoration:underline; }
+  .chain-cap {
+    margin:12px 0 0; padding-left:26px; font-size:12.5px;
+    color:var(--text-muted); line-height:1.6;
+  }
+  .chain-cap em { color:var(--key); font-style:normal; font-weight:600; }
+
+  .toast {
+    position:fixed; bottom:22px; left:50%; transform:translate(-50%,14px);
+    background:var(--surface-3); border:1px solid var(--line-strong);
+    color:var(--text); padding:9px 16px; border-radius:999px; font-size:13px;
+    box-shadow:var(--shadow); opacity:0; pointer-events:none;
+    transition:opacity .2s ease, transform .2s ease;
+  }
+  .toast.show { opacity:1; transform:translate(-50%,0); }
+</style>
+
+<div class="wrap">
+
+  <div class="lede">
+    <div class="eyebrow">ZBridge · practice panel</div>
+    <h1>Four ways to present the practice</h1>
+    <p>Same content, same palette, same 396px column the real page uses — so
+      what differs is only the structure. Copy buttons work. Tell me a letter.</p>
+  </div>
+
+  <div class="grid">
+
+    <!-- ══ A ══════════════════════════════════════════════════════════ -->
+    <div class="opt">
+      <div class="opt-head">
+        <span class="opt-num">A</span>
+        <span class="opt-name">Request template</span>
+      </div>
+      <p class="opt-why">Shows the id inside the call it belongs to. The
+        highlight teaches usage, so no caption has to.</p>
+      <div class="stage">
+        <section class="panel">
+          <div class="phead">
+            <span class="ptitle">Practice</span>
+            <button class="tool" data-copy>Copy id</button>
+          </div>
+          <pre class="code"><span class="c-verb">GET</span> <span class="c-path">/v1/members/</span><span class="c-id">03a2fccb-7d58-4079-8ff9-4bc2bb1f8a9b</span><span class="c-path">/patients/{id}</span>
+<span class="c-hdr">X-API-Key</span><span class="c-path">:</span> <span class="c-path">zbk_live_••••4f2a</span></pre>
+          <div class="doc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>
+            </svg>
+            <span>The <em>practice id</em> is the only identifier a caller sends.
+              Everything else is derived from it.</span>
+          </div>
+          <dl class="facts">
+            <div class="fact"><dt>Connector</dt><dd><a href="#">Athena Preview</a></dd></div>
+            <div class="fact"><dt>EHR</dt><dd>Athenahealth <span style="color:var(--text-muted)">· system</span></dd></div>
+            <div class="fact"><dt>Practice ID</dt><dd class="mono keyval">195900</dd></div>
+            <div class="fact"><dt>Credentials</dt><dd>Shared by connector</dd></div>
+          </dl>
+        </section>
+      </div>
+      <p class="opt-cost"><b>Trade-off:</b> the tallest of the four, and two
+        dark blocks stacked if the console sits beside it.</p>
+    </div>
+
+    <!-- ══ B ══════════════════════════════════════════════════════════ -->
+    <div class="opt">
+      <div class="opt-head">
+        <span class="opt-num">B</span>
+        <span class="opt-name">Credential card</span>
+      </div>
+      <p class="opt-why">Treats the id like a key you were issued — a copy
+        field, then facts as chips. Familiar from every dashboard that hands
+        you a secret.</p>
+      <div class="stage">
+        <section class="panel">
+          <div class="phead">
+            <span class="ptitle">Practice</span>
+            <span style="font-size:12px;color:var(--text-muted)">Downtown Clinic</span>
+          </div>
+          <div class="cred">
+            <div class="cred-label">Practice identifier</div>
+            <div class="cred-id">
+              <code>03a2fccb-7d58-4079-8ff9-4bc2bb1f8a9b</code>
+              <button class="cred-copy" data-copy>
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>Copy
+              </button>
+            </div>
+            <div class="cred-chips">
+              <span class="chip"><b>Athena Preview</b></span>
+              <span class="chip">Athenahealth <b>system</b></span>
+              <span class="chip">Practice <b class="mono" style="color:var(--key)">195900</b></span>
+              <span class="chip">Credentials <b>shared</b></span>
+            </div>
+            <p class="cred-note">Send this on every call. The <em>EHR,
+              credentials and endpoints</em> are all resolved from it — a caller
+              never sends any of them.</p>
+          </div>
+        </section>
+      </div>
+      <p class="opt-cost"><b>Trade-off:</b> compact and calm, but it doesn't
+        show what a request actually looks like.</p>
+    </div>
+
+    <!-- ══ C ══════════════════════════════════════════════════════════ -->
+    <div class="opt">
+      <div class="opt-head">
+        <span class="opt-num">C</span>
+        <span class="opt-name">Spec sheet</span>
+      </div>
+      <p class="opt-why">Engineering datasheet: monospace both sides, hairline
+        rules, ruled label gutter. Densest and fastest to scan.</p>
+      <div class="stage">
+        <section class="panel">
+          <div class="phead">
+            <span class="ptitle">Practice</span>
+            <button class="tool" data-copy>Copy id</button>
+          </div>
+          <dl class="sheet">
+            <div class="srow hero">
+              <dt>member_id</dt>
+              <dd>03a2fccb-7d58-4079-8ff9-4bc2bb1f8a9b</dd>
+            </div>
+            <div class="srow"><dt>name</dt><dd>Downtown Clinic</dd></div>
+            <div class="srow"><dt>connector</dt><dd><a href="#">Athena Preview</a></dd></div>
+            <div class="srow"><dt>ehr</dt><dd>athena · system</dd></div>
+            <div class="srow"><dt>practice_id</dt><dd style="color:var(--key);font-weight:600">195900</dd></div>
+            <div class="srow"><dt>environment</dt><dd>sandbox</dd></div>
+            <div class="srow"><dt>credentials</dt><dd><span class="ok-dot">●</span> configured · encrypted</dd></div>
+          </dl>
+          <div class="sfoot">
+            <code style="font-family:var(--mono);color:var(--key)">member_id</code>
+            is the only field a caller sends; the rest are resolved server-side.
+          </div>
+        </section>
+      </div>
+      <p class="opt-cost"><b>Trade-off:</b> reads as raw schema. Honest for
+        engineers, cold for anyone else.</p>
+    </div>
+
+    <!-- ══ D ══════════════════════════════════════════════════════════ -->
+    <div class="opt">
+      <div class="opt-head">
+        <span class="opt-num">D</span>
+        <span class="opt-name">Derivation chain</span>
+      </div>
+      <p class="opt-why">Makes the actual idea visible: the id sits at the top
+        and everything else hangs off it on a spine. The layout is the
+        explanation.</p>
+      <div class="stage">
+        <section class="panel">
+          <div class="phead">
+            <span class="ptitle">Practice</span>
+            <span style="font-size:12px;color:var(--text-muted)">resolves to</span>
+          </div>
+          <div class="chain">
+            <div class="chain-top">
+              <div class="chain-bullet"><span></span></div>
+              <div style="min-width:0">
+                <div class="chain-k">Practice id · sent by the caller</div>
+                <div class="chain-id">03a2fccb-7d58-4079-8ff9-4bc2bb1f8a9b</div>
+                <button class="chain-copy" data-copy>Copy</button>
+              </div>
+            </div>
+            <dl class="chain-list">
+              <div class="chain-row"><dt>Connector</dt><dd><a href="#">Athena Preview</a></dd></div>
+              <div class="chain-row"><dt>EHR</dt><dd>Athenahealth <span style="color:var(--text-muted)">· system</span></dd></div>
+              <div class="chain-row"><dt>Practice ID</dt><dd class="mono keyval">195900</dd></div>
+              <div class="chain-row"><dt>Credentials</dt><dd>Shared <span style="color:var(--text-muted)">· encrypted</span></dd></div>
+              <div class="chain-row"><dt>Endpoints</dt><dd>Standard <span style="color:var(--text-muted)">· sandbox</span></dd></div>
+            </dl>
+            <p class="chain-cap">A caller sends <em>one</em> value. Everything
+              below it is resolved on this side.</p>
+          </div>
+        </section>
+      </div>
+      <p class="opt-cost"><b>Trade-off:</b> the most distinctive, and the only
+        one that needs explaining if the metaphor doesn't land.</p>
+    </div>
+
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var ID = "03a2fccb-7d58-4079-8ff9-4bc2bb1f8a9b";
+  var toast = document.getElementById("toast");
+  var timer;
+
+  function show(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(timer);
+    timer = setTimeout(function () { toast.classList.remove("show"); }, 1500);
+  }
+
+  var buttons = document.querySelectorAll("[data-copy]");
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () {
+      navigator.clipboard.writeText(ID);
+      show("Practice id copied");
+    });
+  }
+})();
+</script>

@@ -17,7 +17,7 @@ from fastapi import APIRouter, Path, Query
 
 from app.context import get_ctx
 from app.core import registry
-from app.core.canonical import Envelope, SectionError, Window
+from app.schemas import Envelope, SectionError, Window
 from app.core.ports import SUMMARY_SECTIONS
 from app.errors import InvalidRequest, ZError
 from app.security import CurrentScope, Scope

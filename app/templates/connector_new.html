@@ -11,45 +11,149 @@
 </div>
 {% endblock %}
 
+{% import "_ehr_mark.html" as em %}
 {% block content %}
 <div class="col-12 col-lg-9 d-block">
 
   {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
 
-  <div class="card mb-3">
-    <div class="card-body">
-      <label class="form-label required">EHR</label>
-      <form method="GET">
-        <select name="ehr" class="form-select" onchange="this.form.submit()">
-          <option value="">Select an EHR…</option>
-          <optgroup label="Connector built — ready to call">
-            {% for value, label in ready %}
-            <option value="{{ value }}" {% if value==ehr %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </optgroup>
-          <optgroup label="Endpoints only — connector not written yet">
-            {% for value, label in pending %}
-            <option value="{{ value }}" {% if value==ehr %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </optgroup>
-        </select>
-      </form>
-      <small class="form-hint">
-        {{ ready|length }} ready, {{ pending|length }} awaiting a connector package.
-        Endpoints come from <code>core/constants.py</code>.
-        {%- if no_endpoints %} Not listed (no endpoints recorded):
-        {{ no_endpoints|join(', ') }}.{% endif %}
-      </small>
-      {% if ehr and not connector_built %}
-      <div class="alert alert-warning mt-3 mb-0">
-        Endpoints for this EHR are configured, but no connector package exists at
-        <code>app/connectors/{{ ehr }}/</code> yet. You can register it now —
-        API calls will return <code>501 capability_not_supported</code> until the
-        package lands.
+  {% if not ehr %}
+  {# The page is for picking something you can USE. Giving 26 unbuilt vendors
+     the same card as the 3 built ones buries the answer in the noise — so the
+     ready ones get the canvas and the rest get a quiet column beside it. #}
+  <div class="row align-items-center mb-3">
+    <div class="col">
+      <h2 class="mb-0" style="font-size:1.05rem">Choose the EHR</h2>
+      <div class="text-secondary" style="font-size:.85rem">
+        {{ ready_count }} ready to use · {{ vendors|length - ready_count }} on the way
       </div>
-      {% endif %}
+    </div>
+    <div class="col-auto">
+      <input type="search" id="ehrSearch" class="form-control" autofocus
+             placeholder="Search…" aria-label="Search EHRs" autocomplete="off">
     </div>
   </div>
+
+  <div class="row">
+    <div class="col-lg-8">
+      <div class="row row-cards">
+        {% for v in vendors if v.ready %}
+        <div class="col-md-6 ehrItem" data-search="{{ v.label|lower }} {{ v.key }}">
+          <a href="?ehr={{ v.key }}" class="card card-link h-100">
+            <div class="card-body">
+              <div class="d-flex align-items-center">
+                {{ em.mark(v, 40) }}
+                <div class="ms-3">
+                  {# The vendor name is the thing being chosen, so it gets the
+                     weight. Everything else on the card is annotation. #}
+                  <div class="fw-bold" style="font-size:1.0625rem;letter-spacing:-.01em">{{ v.label }}</div>
+                  <div class="d-flex align-items-center text-green" style="font-size:.8125rem">
+                    <span class="status-dot bg-green me-2"></span>
+                    Ready — add credentials and it calls
+                  </div>
+                </div>
+              </div>
+            </div>
+          </a>
+        </div>
+        {% endfor %}
+      </div>
+      <div id="ehrEmpty" class="text-secondary py-4 d-none">
+        No EHR matches that name.
+      </div>
+    </div>
+
+    <div class="col-lg-4">
+      <div class="card">
+        <div class="card-header py-2">
+          <h3 class="card-title mb-0" style="font-size:.8125rem">Coming soon</h3>
+          <div class="card-actions text-secondary" style="font-size:.75rem">
+            {{ vendors|length - ready_count }}
+          </div>
+        </div>
+        {# Still links, not decoration: registering the application early is a
+           real thing to want. Small, one per line, scrolled — present without
+           competing. #}
+        <div class="list-group list-group-flush"
+             style="max-height:22rem;overflow-y:auto">
+          {% for v in vendors if not v.ready %}
+          {% if v.available %}
+          <a href="?ehr={{ v.key }}"
+             class="list-group-item list-group-item-action py-2 ehrItem"
+             data-search="{{ v.label|lower }} {{ v.key }}"
+             style="font-size:.875rem">
+            <span class="d-flex align-items-center">
+              {{ em.mark(v, 22) }}<span class="ms-2">{{ v.label }}</span>
+            </span>
+          </a>
+          {% else %}
+          <span class="list-group-item py-2 text-secondary ehrItem"
+                data-search="{{ v.label|lower }} {{ v.key }}"
+                style="font-size:.875rem"
+                title="No vendor endpoints recorded yet">
+            <span class="d-flex align-items-center">
+              {{ em.mark(v, 22) }}<span class="ms-2">{{ v.label }}</span>
+              <span class="ms-auto" style="font-size:.7rem">not configured</span>
+            </span>
+          </span>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <div class="card-footer py-2 text-secondary" style="font-size:.75rem">
+          Register one now to get credentials in place — calls answer
+          <code>501</code> until its connector ships.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    const box   = document.getElementById('ehrSearch');
+    const items = Array.from(document.querySelectorAll('.ehrItem'));
+    const empty = document.getElementById('ehrEmpty');
+    box.addEventListener('input', function () {
+      const q = box.value.trim().toLowerCase();
+      let shown = 0;
+      items.forEach(function (el) {
+        const hit = !q || el.dataset.search.indexOf(q) !== -1;
+        el.classList.toggle('d-none', !hit);
+        if (hit) shown++;
+      });
+      // Only speaks up when NOTHING matched anywhere — a search that hits the
+      // coming-soon column is a hit, not an empty result.
+      empty.classList.toggle('d-none', shown !== 0);
+    });
+  })();
+  </script>
+
+  {% else %}
+  {# Chosen: collapse the catalogue to one line so the form below is the focus. #}
+  <div class="card mb-3">
+    <div class="card-body py-2">
+      <div class="d-flex align-items-center">
+        <div>
+          <span class="d-inline-flex align-items-center">
+            {{ em.mark(mark, 24) }}
+            <span class="fw-medium ms-2">{{ vendor }}</span>
+          </span>
+          {% if not connector_built %}
+          <span class="badge bg-orange-lt ms-2">coming soon</span>
+          {% endif %}
+        </div>
+        <a href="/admin/connectors/new" class="btn btn-link ms-auto">Change</a>
+      </div>
+    </div>
+  </div>
+
+  {% if not connector_built %}
+  <div class="alert alert-warning">
+    The {{ vendor }} connector has not shipped yet. Register the application now
+    if you want the credentials in place — calls will answer
+    <code>501 capability_not_supported</code> until it does.
+  </div>
+  {% endif %}
+  {% endif %}
 
   {% if ehr %}
   <form method="POST">
@@ -61,6 +165,13 @@
       </div>
       <div class="card-body">
         <div class="row g-3">
+          {# What you call it comes first — it is the only field here that is
+             yours rather than the vendor's. #}
+          <div class="col-12">
+            <label class="form-label">Name</label>
+            <input type="text" name="label" class="form-control"
+                   placeholder="{{ vendor }} — main billing group">
+          </div>
           <div class="col-md-4">
             <label class="form-label required">Organization</label>
             <select name="org_id" class="form-select" required>
@@ -86,12 +197,6 @@
               {% endfor %}
             </select>
           </div>
-          <div class="col-12">
-            <label class="form-label">Name</label>
-            <input type="text" name="label" class="form-control"
-                   placeholder="{{ vendor }} — main billing group">
-            <small class="form-hint">For humans. The connector's id is a uuid, generated automatically.</small>
-          </div>
         </div>
       </div>
     </div>
@@ -100,9 +205,6 @@
     <div class="card mb-3">
       <div class="card-header">
         <h3 class="card-title">Credentials</h3>
-        <div class="card-actions text-secondary" style="font-size:.85rem">
-          entered once · shared by every member
-        </div>
       </div>
       <div class="card-body">
         <div class="row g-3">
@@ -112,55 +214,26 @@
             <input type="{{ f.input | default('text') }}" name="{{ f.name }}"
                    class="form-control" placeholder="{{ f.placeholder | default('') }}"
                    autocomplete="off" {% if f.required %}required{% endif %}>
-            {% if f.help %}<small class="form-hint">{{ f.help }}</small>{% endif %}
           </div>
           {% endfor %}
         </div>
+        {# One explanation for the section, not a footnote under every input:
+           where the values come from, and what happens to them. #}
         <div class="mt-3 text-secondary" style="font-size:.85rem">
-          Encrypted at rest. You may register several {{ vendor }} applications in
-          one organization — only identical credentials twice is rejected.
+          Copy these from your app in the {{ vendor }} developer portal.
+          They are encrypted before saving and never shown again.
+          Every member on this connector uses them.
         </div>
         {% if keypair %}
         <div class="alert alert-info mt-3 mb-0">
-          {{ vendor }} authorises by public key, so no secret is needed. A signing
-          keypair is generated when you save, and the next screen shows the
+          {{ vendor }} authorises by public key, so there is no secret to enter.
+          A signing key is generated when you save, and the next screen shows the
           <strong>JWKS URL</strong> to register in {{ vendor }}'s portal.
         </div>
         {% endif %}
       </div>
     </div>
     {% endif %}
-
-    <div class="card mb-3">
-      <div class="card-header">
-        <h3 class="card-title">Endpoints</h3>
-        <div class="card-actions">
-          <span class="badge bg-green-lt">from constants.py</span>
-        </div>
-      </div>
-      <div class="card-body">
-        <dl class="datagrid mb-0">
-          <div class="datagrid-item">
-            <div class="datagrid-title">Base URL</div>
-            <div class="datagrid-content font-monospace" style="font-size:.8rem">{{ resolved.base_url or '—' }}</div>
-          </div>
-          <div class="datagrid-item">
-            <div class="datagrid-title">Token URL</div>
-            <div class="datagrid-content font-monospace" style="font-size:.8rem">{{ resolved.auth_url or '—' }}</div>
-          </div>
-          {% if resolved.scope %}
-          <div class="datagrid-item">
-            <div class="datagrid-title">Scope</div>
-            <div class="datagrid-content font-monospace" style="font-size:.8rem">{{ resolved.scope }}</div>
-          </div>
-          {% endif %}
-        </dl>
-        <div class="mt-3 text-secondary" style="font-size:.85rem">
-          Resolved for <code>({{ ehr }}, {{ app_type }}, {{ env }})</code>. Not editable —
-          a vendor URL changes by pull request, not by typing.
-        </div>
-      </div>
-    </div>
 
     <div class="btn-list mb-4">
       <button type="submit" class="btn btn-primary">Create connector</button>

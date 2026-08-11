@@ -1,21 +1,5 @@
 """EHR endpoint registry — vendor facts, in code.
 
-A vendor's base URL, token URL and authorize URL are FACTS about that vendor.
-They are identical for every tenant, they change only when the vendor changes
-them, and they must be reviewable in a diff. So they live here — never in a
-request payload, and never as free text a customer types into a database field.
-
-What IS per-tenant stays per-tenant, in `connection.secrets` / `connection.config`:
-    client_id, client_secret, practice_id, scope overrides.
-
-Resolution is `(ehr, app_type, env)`:
-
-    urls_for("athena", "system", "sandbox")
-      -> {"base_url": "https://api.preview.platform.athenahealth.com",
-          "auth_url":  "https://api.preview.platform.athenahealth.com/oauth2/v1/token", ...}
-
-Adding a vendor's endpoints is a pull request, which is exactly the review gate
-a production URL deserves.
 """
 from typing import Literal
 
@@ -23,9 +7,22 @@ AppType = Literal["system", "provider", "patient"]
 Env = Literal["sandbox", "production"]
 
 
+SANDBOX_DATA: dict[str, dict] = {
+    "athena": {
+        "patient_ids": [
+            "12345", "67890", "20001", "20002", "20003", "20004",
+            "20005", "20006", "20007", "20008", "20009", "20010",
+        ],
+        "patient_search": {"last_name": "Gonzalez", "first_name": "Maria", "dob": "1988-03-14"},
+    },
+    "eclinicalworks": {
+        "patient_search": {"last_name": "Callahan"},
+    }
+}
+
 EHR_REGISTRY: dict[str, dict] = {
     "athena": {
-        "display_name": 'ATHENA',
+        "display_name": 'Athenahealth',
         # Registered once with athenahealth. Shared by every member.
         "connection_fields": [
             {"name": "client_id", "label": "Client ID", "secret": True,
@@ -41,15 +38,6 @@ EHR_REGISTRY: dict[str, dict] = {
              "required": True, "placeholder": "195900",
              "help": "athenaNet practice id. Prefixes every API path: /v1/{practice_id}/..."},
         ],
-        "sandbox_samples": {
-            "patient_ids": [
-                "12345", "67890", "20001", "20002", "20003", "20004",
-                "20005", "20006", "20007", "20008", "20009", "20010",
-            ],
-            "patient_search": {
-                "last_name": "Gonzalez", "first_name": "Maria", "dob": "1988-03-14",
-            },
-        },
         "system": {
             "sandbox": {
                 "base_url": 'https://api.preview.platform.athenahealth.com',
@@ -93,7 +81,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "eclinicalworks": {
-        "display_name": 'ECLINICALWORKS',
+        "display_name": 'eClinicalWorks',
         # A client id is ALL you enter. eCW authorises backend apps by public
         # key, so the bridge generates the keypair itself and publishes the
         # public half at a JWKS URL you register with them — the private half
@@ -102,27 +90,37 @@ EHR_REGISTRY: dict[str, dict] = {
             {"name": "client_id", "label": "Client ID", "secret": True,
              "required": True,
              "help": "The app id issued by eClinicalWorks for your registered app."},
+            {"name": "scope", "label": "Scope", "secret": False,
+             "required": False, "placeholder": "system/Patient.read",
+             "help": "Only if eCW granted your app something other than the "
+                     "default. Space-separated. `system/*.read` is rejected — "
+                     "scopes are granted per resource."},
         ],
         "member_fields": [
             {"name": "practice_id", "label": "Practice ID", "secret": False,
              "required": True, "placeholder": "ECW-PRACTICE-1",
              "help": "Prefixes every FHIR path: /{practice_id}/Patient/..."},
         ],
-        "sandbox_samples": {
-            "patient_ids": ["ecw-pat-%03d" % i for i in range(1, 13)],
-            "patient_search": {"last_name": "Whitfield", "first_name": "Eleanor",
-                               "dob": "1962-04-18"},
-        },
         "system": {
             "sandbox": {
                 "base_url": 'https://staging-fhir.ecwcloud.com/fhir/r4',
                 "auth_url": 'https://staging-oauthserver.ecwcloud.com/oauth/oauth2/token',
                 "auth_style": 'jwt_assertion',
+                # REQUIRED. eCW answers a scope-less assertion with
+                # `invalid_client`, which looks like a credential problem and
+                # sends you hunting the wrong thing. Note `system/*.read` is
+                # rejected as invalid_scope — scopes are granted per resource.
+                "scope": 'system/Patient.read',
             },
             "production": {
                 "base_url": 'https://fhir4.eclinicalworks.com/fhir/r4',
                 "auth_url": 'https://oauthserver.eclinicalworks.com/oauth/oauth2/token',
                 "auth_style": 'jwt_assertion',
+                # REQUIRED. eCW answers a scope-less assertion with
+                # `invalid_client`, which looks like a credential problem and
+                # sends you hunting the wrong thing. Note `system/*.read` is
+                # rejected as invalid_scope — scopes are granted per resource.
+                "scope": 'system/Patient.read',
             },
         },
         "provider": {
@@ -131,18 +129,28 @@ EHR_REGISTRY: dict[str, dict] = {
                 "auth_url": 'https://staging-oauthserver.ecwcloud.com/oauth/oauth2/token',
                 "authorize_url": 'https://staging-oauthserver.ecwcloud.com/oauth/oauth2/authorize',
                 "auth_style": 'jwt_assertion',
+                # REQUIRED. eCW answers a scope-less assertion with
+                # `invalid_client`, which looks like a credential problem and
+                # sends you hunting the wrong thing. Note `system/*.read` is
+                # rejected as invalid_scope — scopes are granted per resource.
+                "scope": 'system/Patient.read',
             },
             "production": {
                 "base_url": 'https://fhir4.eclinicalworks.com/fhir/r4',
                 "auth_url": 'https://oauthserver.eclinicalworks.com/oauth/oauth2/token',
                 "authorize_url": 'https://oauthserver.eclinicalworks.com/oauth/oauth2/authorize',
                 "auth_style": 'jwt_assertion',
+                # REQUIRED. eCW answers a scope-less assertion with
+                # `invalid_client`, which looks like a credential problem and
+                # sends you hunting the wrong thing. Note `system/*.read` is
+                # rejected as invalid_scope — scopes are granted per resource.
+                "scope": 'system/Patient.read',
             },
         },
     },
 
     "openepic": {
-        "display_name": 'Open EPIC',
+        "display_name": 'Open Epic',
         "system": {
             "sandbox": {
                 "base_url": 'https://fhir.epic.com/interconnect-fhir-oauth',
@@ -181,7 +189,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "cerner": {
-        "display_name": 'CERNER',
+        "display_name": 'Cerner',
         "system": {
             "sandbox": {
                 "base_url": 'https://fhir-ehr-code.cerner.com/r4/{tenant}',
@@ -225,7 +233,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "nextgen": {
-        "display_name": 'NEXTGEN',
+        "display_name": 'NextGen Healthcare',
         "system": {
             "sandbox": {
                 "base_url": 'https://nativeapi.nextgen.com/nge/prod/nge-api/api',
@@ -255,7 +263,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "openemr": {
-        "display_name": 'Open EMR',
+        "display_name": 'OpenEMR',
         "system": {
             "sandbox": {
                 "base_url": 'https://open-emr.thinkitive.dev/apis/default',
@@ -266,7 +274,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "elationemr": {
-        "display_name": 'ELATIONEMR',
+        "display_name": 'Elation EMR',
         "system": {
             "sandbox": {
                 "base_url": 'https://sandbox.elationemr.com/api/2.0',
@@ -314,7 +322,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "advancedmd": {
-        "display_name": 'ADVANCEDMD',
+        "display_name": 'AdvancedMD',
         "system": {
             "sandbox": {
                 "base_url": 'https://partnerlogin.advancedmd.com/practicemanager/xmlrpc/processrequest.aspx',
@@ -330,7 +338,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "intakeq": {
-        "display_name": 'INTAKEQ',
+        "display_name": 'IntakeQ',
         "system": {
             "sandbox": {
                 "base_url": 'https://intakeq.com/api/v1',
@@ -346,7 +354,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "healthie": {
-        "display_name": 'HEALTHIE',
+        "display_name": 'Healthie',
         "system": {
             "sandbox": {
                 "base_url": 'https://staging-api.gethealthie.com/graphql',
@@ -430,7 +438,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "welkin": {
-        "display_name": 'WELKIN',
+        "display_name": 'Welkin Health',
         "system": {
             "sandbox": {
                 "base_url": 'https://api.live.welkincloud.io',
@@ -446,7 +454,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "drchrono": {
-        "display_name": 'DRCHRONO',
+        "display_name": 'DrChrono',
         "system": {
             "sandbox": {
                 "base_url": 'https://app.drchrono.com/api',
@@ -598,7 +606,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "meditech": {
-        "display_name": 'MEDITECH Expanse',
+        "display_name": 'Meditech Expanse',
         "system": {
             "sandbox": {
                 "base_url": 'https://greenfield-prod-apis.meditech.com/v2/uscore/STU6',
@@ -664,7 +672,7 @@ EHR_REGISTRY: dict[str, dict] = {
     },
 
     "medhost": {
-        "display_name": 'MEDHOST',
+        "display_name": 'MedHost',
         "system": {
             "sandbox": {
                 "base_url": '{tenant}',
@@ -686,12 +694,6 @@ EHR_REGISTRY: dict[str, dict] = {
         "display_name": "Demo EHR",
         "connection_fields": [],   # nothing to enter — that is the point of it
         "member_fields": [],
-        # The demo connector synthesises a patient for ANY id, so these are
-        # just convenient starting points.
-        "sandbox_samples": {
-            "patient_ids": [f"demo-{i:03d}" for i in range(1, 13)],
-            "patient_search": {"last_name": "Hopper", "first_name": "Grace"},
-        },
         "system": {
             "sandbox": {"base_url": "", "auth_url": "", "auth_style": "none"},
             "production": {"base_url": "", "auth_url": "", "auth_style": "none"},
@@ -728,8 +730,7 @@ def urls_for(ehr: str, app_type: str = "system", env: str = "sandbox") -> dict:
     return urls
 
 
-RESERVED = {"display_name", "connection_fields", "member_fields",
-            "sandbox_samples"}
+RESERVED = {"display_name", "connection_fields", "member_fields"}
 
 
 def connection_fields(ehr: str) -> list[dict]:
@@ -773,7 +774,7 @@ def sandbox_samples(ehr: str, env: str) -> dict:
     """
     if env != "sandbox":
         return {}
-    return EHR_REGISTRY.get(ehr, {}).get("sandbox_samples", {})
+    return SANDBOX_DATA.get(ehr, {})
 
 
 def display_name(ehr: str) -> str:
@@ -828,10 +829,12 @@ def envs_for(ehr: str, app_type: str) -> list[str]:
     return sorted((EHR_REGISTRY.get(ehr, {}).get(app_type) or {}))
 
 
+# Just the name. The OAuth grant behind each one is an implementation detail —
+# it belongs in the docs, not in a dropdown someone reads once per connector.
 APP_TYPE_LABELS = {
-    "system": "System (backend, client_credentials)",
-    "provider": "Provider (user login, authorization_code)",
-    "patient": "Patient (patient login, authorization_code)",
+    "system": "System",
+    "provider": "Provider",
+    "patient": "Patient",
 }
 
-ENV_LABELS = {"sandbox": "Sandbox / Preview", "production": "Production"}
+ENV_LABELS = {"sandbox": "Sandbox", "production": "Production"}

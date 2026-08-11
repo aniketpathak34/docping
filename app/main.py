@@ -13,9 +13,17 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.responses import ORJSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+
+# Created at import so a fresh checkout with no logos still boots — StaticFiles
+# refuses to mount a directory that is not there.
+_STATIC_DIR = Path(__file__).parent / "static"
+(_STATIC_DIR / "ehr").mkdir(parents=True, exist_ok=True)
 
 from app.api import clinical, patients, system, wellknown
 from app.context import RequestCtx, set_ctx
@@ -123,6 +131,11 @@ app.include_router(wellknown.router)
 app.include_router(patients.router)
 app.include_router(clinical.router)
 admin_ui.mount(app)
+
+# Admin-only assets — EHR logos. Served rather than inlined so a vendor logo is
+# a file you drop in, not a template edit. Excluded from the schema: this is
+# not part of the product API.
+app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 
 @app.get("/", include_in_schema=False)
