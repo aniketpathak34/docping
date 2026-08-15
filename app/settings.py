@@ -67,22 +67,38 @@ class Settings(BaseSettings):
         SQLAlchemy's async engine needs the driver named explicitly, and
         without it silently reaches for psycopg2 and dies at boot.
 
-        `sslmode` is libpq's spelling and asyncpg rejects it as an unexpected
-        keyword, so it is translated rather than passed through — pasting the
-        External URL should not be the thing that breaks the deploy.
+        `sslmode` and `channel_binding` are libpq spellings. asyncpg is not
+        built on libpq, so SQLAlchemy forwards them to `asyncpg.connect()` as
+        unrecognised keyword arguments and the process dies on a TypeError
+        before it ever opens a connection. Neon puts both in the string its
+        copy button gives you, so they are dropped here rather than passed
+        through — pasting the External URL should not break the deploy.
+
+        `sslmode` still carries meaning, so it becomes asyncpg's `ssl`. The
+        VALUE is passed through untouched: asyncpg's `ssl` takes libpq's own
+        vocabulary (disable / allow / prefer / require / verify-ca /
+        verify-full) and rejects anything else, so `ssl=true` — the obvious
+        translation — is a ClientConfigurationError, not a working connection.
+
+        `channel_binding` has no asyncpg equivalent and is discarded. It only
+        hardens SCRAM against a MITM that already holds the server's TLS key;
+        `ssl=require` is what actually carries the encryption here.
         """
         if value.startswith("postgres://"):
             value = "postgresql://" + value[len("postgres://"):]
         if value.startswith("postgresql://"):
             value = "postgresql+asyncpg://" + value[len("postgresql://"):]
 
+        libpq_only = {"sslmode", "channel_binding"}
+
         parts = urlsplit(value)
         if not parts.query:
             return value
-        query = [(k, v) for k, v in parse_qsl(parts.query) if k != "sslmode"]
-        mode = dict(parse_qsl(parts.query)).get("sslmode")
-        if mode and mode not in ("disable", "allow", "prefer"):
-            query.append(("ssl", "true"))
+        params = parse_qsl(parts.query)
+        query = [(k, v) for k, v in params if k not in libpq_only]
+        mode = dict(params).get("sslmode")
+        if mode:
+            query.append(("ssl", mode))
         return urlunsplit(parts._replace(query=urlencode(query)))
 
     @property
