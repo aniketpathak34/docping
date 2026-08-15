@@ -113,6 +113,19 @@ class Connection(Base):
     auth_url_override: Mapped[str] = mapped_column(Text, default="", nullable=False)
     auth_kind: Mapped[str] = mapped_column(String(30), default="client_credentials", nullable=False)
 
+    # ── authorization_code apps (app_type provider | patient) ───────────
+    # A `system` app never needs these: it authenticates as itself. A provider
+    # or patient app authenticates AS A PERSON, which means a browser
+    # redirect, so the URI has to be registered with the vendor and match
+    # byte-for-byte on the way back.
+    redirect_uri: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Where the CUSTOMER's app wants the user returned once we are done. Kept
+    # apart from `redirect_uri` because the vendor only ever sees ours.
+    org_redirect_uri: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # The vendor's own id for this registration, when they issue one that is
+    # not the client_id (athena calls it a practice/app id).
+    ehr_app_id: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+
     # App-level, non-secret: scope override, api version, audience.
     config: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     # App-level credentials — ENCRYPTED. Never returned by any API.
@@ -162,6 +175,16 @@ class Member(Base):
 
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    # ── authorization, for provider/patient apps ─────────────────────────
+    # Only the STATUS lives here. The authorize code, refresh token and PKCE
+    # verifier are credentials, so they stay in the encrypted `secrets` column
+    # rather than getting plaintext columns of their own — which is what the
+    # Django service does, and the one thing from it worth not copying.
+    is_authorized: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    authorized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # ── health, written by the admin's Validate action ───────────────────
     # NULLABLE on purpose: three states, not two.
@@ -249,3 +272,192 @@ class Job(Base):
 
     def __str__(self) -> str:
         return f"{self.op} [{self.status}]"
+
+
+class SigningKey(Base):
+    """An asymmetric keypair for SMART Backend Services assertions.
+
+    Its own table, not a blob inside `connection.secrets`, because a key has a
+    lifecycle the credentials around it do not: it is generated, published,
+    rotated with an overlap, then retired. Rows make that history visible and
+    let the JWKS endpoint read every active key with one query instead of
+    decrypting every connection.
+
+    The PRIVATE half is encrypted at rest. The public half is a plain JWK —
+    it is published to the world by design, so encrypting it would only make
+    the JWKS endpoint slower.
+    """
+
+    __tablename__ = "signing_key"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "kid", name="uq_signing_key_conn_kid"),
+        Index("ix_signing_key_active", "connection_id", "active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("connection.id", ondelete="CASCADE"), nullable=False
+    )
+    # RFC 7638 thumbprint. Derived from the key, so a JWKS document and an
+    # assertion header can never disagree about which key signed what.
+    kid: Mapped[str] = mapped_column(String(64), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(10), default="RS384", nullable=False)
+    private_key: Mapped[dict] = mapped_column(EncryptedJSON, default=dict, nullable=False)
+    public_jwk: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    connection: Mapped[Connection] = relationship()
+
+    def __str__(self) -> str:
+        return f"{self.kid[:12]}… ({self.algorithm})"
+
+
+class ApiLog(Base):
+    """One row per API call. The answer to "what did that integration send us?".
+
+    Deliberately NOT the application log: this is queryable history a support
+    person can filter by member and status without shell access to stdout.
+
+    Two rules keep it safe to keep:
+      * `request_body` and `response_body` are capped — a 5MB FHIR bundle is
+        not worth storing to find out a call 500'd.
+      * nothing here is a credential. The API key is recorded as its
+        organisation, never as the key itself.
+    """
+
+    __tablename__ = "api_log"
+    __table_args__ = (
+        Index("ix_api_log_org_created", "organization_id", "created_at"),
+        Index("ix_api_log_member_created", "member_id", "created_at"),
+        Index("ix_api_log_status", "status_code", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    request_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organization.id", ondelete="SET NULL"), nullable=True
+    )
+    member_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("member.id", ondelete="SET NULL"), nullable=True
+    )
+
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    action: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    ehr: Mapped[str] = mapped_column(String(50), default="", nullable=False)
+
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    request_body: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    response_body: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    # ── the upstream side of the call ───────────────────────────────────
+    # What we asked the EHR and what it said back. When a caller reports a
+    # failure this is almost always the answer, and without it the only
+    # record is our own status code — which says a call failed, not why.
+    vendor_calls: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    vendor_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    client_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path} -> {self.status_code}"
+
+
+class Webhook(Base):
+    """Where to notify an organisation when something happens on its data.
+
+    An outbound counterpart to `api_key`: that is how a caller reaches us,
+    this is how we reach them. Scoped to the organisation, not the connector,
+    because a customer wants one endpoint for everything rather than one per
+    EHR they happen to be on.
+
+    `secret` signs the payload (HMAC), so a receiver can prove a delivery came
+    from us and not from anyone who learned the URL. Encrypted at rest, like
+    every other credential.
+    """
+
+    __tablename__ = "webhook"
+    __table_args__ = (
+        Index("ix_webhook_org_active", "organization_id", "active"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    # Which events to send. Empty means everything — a filter nobody set
+    # should not silently deliver nothing.
+    events: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    secrets: Mapped[dict] = mapped_column(EncryptedJSON, default=dict, nullable=False)
+
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # A URL nobody has proven they control is not delivered to. Stops a typo
+    # from posting one organisation's events at another's server.
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    last_delivery_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    organization: Mapped[Organization] = relationship()
+
+    def __str__(self) -> str:
+        return self.name or self.url
+
+
+class AdminUser(Base):
+    """A person who can sign in to the admin.
+
+    Replaces the single ADMIN_USER/ADMIN_PASSWORD pair from the environment.
+    One shared login cannot answer "who changed this connector", and in a
+    system holding vendor credentials for patient data that is a question that
+    gets asked eventually.
+
+    Passwords are stored as a salted hash, never encrypted — encryption is
+    reversible and nothing here ever needs the original back.
+    """
+
+    __tablename__ = "admin_user"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # NULL = platform staff, who see every organisation. Set = scoped to one.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organization.id", ondelete="CASCADE"), nullable=True
+    )
+    role: Mapped[str] = mapped_column(String(20), default="member", nullable=False)
+
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    organization: Mapped[Organization | None] = relationship()
+
+    @property
+    def is_staff(self) -> bool:
+        """Platform staff, not scoped to one customer."""
+        return self.organization_id is None
+
+    def __str__(self) -> str:
+        return self.email

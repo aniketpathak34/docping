@@ -27,4 +27,7 @@ USER zbridge
 
 EXPOSE 8080
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# Render (and most PaaS) inject the port to listen on as $PORT and route to it.
+# Shell form so the variable expands; `exec` so uvicorn stays PID 1 and still
+# receives SIGTERM for a graceful shutdown. Falls back to 8080 for compose.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

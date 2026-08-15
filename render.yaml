@@ -1,0 +1,98 @@
+# ── ZBridge production blueprint ─────────────────────────────────────────
+#
+# The local counterpart is docker-compose.yml. The split is deliberate:
+#
+#   local       compose runs postgres + redis + the vendor stubs as containers
+#   production  Neon hosts postgres, Render hosts the cache, no stubs exist
+#
+# Postgres is NOT declared here. It lives in Neon, so DATABASE_URL is a secret
+# you paste once (see .env.production.example for which endpoint to copy).
+#
+# Deploy:  Render dashboard -> New -> Blueprint -> pick this repo.
+# Changes to this file are picked up on the next sync, not silently applied.
+
+services:
+  - type: web
+    name: zbridge
+    runtime: docker
+    plan: free
+    # Neon's docpin project is on AWS us-east-1, and every cache miss is a
+    # round trip to it. Oregon would add ~70ms to each one for nothing.
+    region: virginia
+    branch: main
+    dockerfilePath: ./Dockerfile
+    # /healthz has no dependencies and never fails slow, so a Neon cold start
+    # cannot make Render think the process died. /readyz would.
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+
+      # ── stores ────────────────────────────────────────────────────────
+      # Neon. Paste the DIRECT endpoint, not the -pooler one: asyncpg's
+      # prepared statements break against PgBouncer in transaction mode.
+      # settings.py rewrites the scheme and translates sslmode= for you, so
+      # the string Neon shows you goes in verbatim.
+      - key: DATABASE_URL
+        sync: false
+
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: zbridge-cache
+          property: connectionString
+
+      # ── security ──────────────────────────────────────────────────────
+      # Signs admin sessions and encrypts connection secrets at rest.
+      # Render generates it once and keeps it stable across deploys. Rotating
+      # it invalidates every stored vendor credential, so do not "refresh" it.
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+      # ── timing ────────────────────────────────────────────────────────
+      # Tighter than local: a free instance that spends 10s on a dead vendor
+      # is an instance not serving anyone else.
+      - key: REQUEST_DEADLINE_MS
+        value: "9000"
+      - key: VENDOR_TIMEOUT_MS
+        value: "7000"
+      - key: VENDOR_CONNECT_MS
+        value: "3000"
+      - key: VENDOR_MAX_RETRIES
+        value: "3"
+
+      # ── caching ───────────────────────────────────────────────────────
+      # Longer TTLs than local. Neon free compute suspends when idle, so every
+      # cache miss risks paying a cold start; config changes rarely.
+      - key: CONFIG_CACHE_TTL
+        value: "900"
+      - key: APIKEY_CACHE_TTL
+        value: "900"
+
+      # ── resilience ────────────────────────────────────────────────────
+      - key: BREAKER_FAIL_THRESHOLD
+        value: "5"
+      - key: BREAKER_RESET_S
+        value: "30"
+      # One free instance, one process. 20 concurrent vendor calls from a
+      # 512MB box is optimistic.
+      - key: VENDOR_MAX_CONCURRENCY
+        value: "10"
+
+  # Cache only — never PHI, never the source of truth. cache.py degrades to
+  # Postgres on every path, so losing this makes ZBridge slower, not wrong.
+  # That is why the free plan (no persistence, wiped on restart) is safe here.
+  - type: keyvalue
+    name: zbridge-cache
+    plan: free
+    region: virginia
+    # Empty list = reachable only from inside Render's private network.
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru

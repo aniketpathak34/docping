@@ -1,37 +1,91 @@
 """Every Pydantic model in the service, and the only place they are defined.
 
-    common.py      shared building blocks (Coding, Page)
-    resources.py   the canonical clinical shapes — read AND written
-    request.py     what a caller sends (filters, search parameters)
-    response.py    what a caller gets back (Envelope, WriteResult, …)
+Laid out by DOMAIN, one file per resource, the way a person looks for them:
 
-Import from the package, not the file:
+    base.py             AbstractSchema, ResponseMeta, SuccessResponse, ErrorResponse
+    common.py           Coding, Page, Window — shared across domains
+    registry.py         action key -> request schema, validated pre-dispatch
 
-    from app.schemas import Envelope, Patient, PatientQuery
+    patient/            read.py  create.py  update.py
+    clinical/           allergy.py  condition.py  medication.py  vital.py  encounter.py
+    billing/            coverage.py
+    appointments/       appointment.py
+    administration/     provider.py
 
-That keeps one import path for callers while the split above stays free to
-change. Nothing outside this package may declare a `BaseModel` — a model
-defined inside a route handler cannot be reused, is rebuilt on every call, and
-buries the endpoint's actual logic.
+Import from the package, never the file:
+
+    from app.schemas import Patient, PatientCreateRequest
+
+One import path for callers, so the layout above stays free to change. Nothing
+outside this package may declare a `BaseModel` — a model defined inside a route
+handler cannot be reused, is rebuilt on every call, and buries the endpoint's
+actual logic.
 """
-from app.schemas.common import Coding, Page, T
-from app.schemas.request import PatientQuery, Window
-from app.schemas.resources import (
-    Allergy,
+from app.schemas.administration import Provider, ProviderReadResponse
+from app.schemas.appointments import (
     Appointment,
-    Condition,
-    Coverage,
-    Encounter,
-    Medication,
-    Patient,
-    Provider,
-    Resource,
-    Vital,
+    AppointmentCreateRequest,
+    AppointmentReadResponse,
 )
-from app.schemas.response import Envelope, SectionError, WriteResult
+from app.schemas.base import (
+    AbstractRequest,
+    AbstractSchema,
+    Envelope,
+    ErrorResponse,
+    ResponseMeta,
+    SectionError,
+    SuccessResponse,
+    WriteResult,
+)
+from app.schemas.billing import Coverage, CoverageReadResponse
+from app.schemas.clinical import (
+    Allergy,
+    AllergyCreateRequest,
+    AllergyReadResponse,
+    Condition,
+    ConditionCreateRequest,
+    ConditionReadResponse,
+    Encounter,
+    EncounterReadResponse,
+    Medication,
+    MedicationReadResponse,
+    Vital,
+    VitalCreateRequest,
+    VitalReadResponse,
+)
+from app.schemas.common import Coding, Page, T, Window
+from app.schemas.patient import (
+    Patient,
+    PatientCreateRequest,
+    PatientCreateResponse,
+    PatientQuery,
+    PatientReadResponse,
+    PatientSearchResponse,
+    PatientUpdateRequest,
+    PatientUpdateResponse,
+)
+from app.schemas.registry import get_write_schema, validated_actions
 
 __all__ = [
-    "Allergy", "Appointment", "Coding", "Condition", "Coverage", "Encounter",
-    "Envelope", "Medication", "Page", "Patient", "PatientQuery", "Provider",
-    "Resource", "SectionError", "T", "Vital", "Window", "WriteResult",
+    # base
+    "AbstractRequest", "AbstractSchema", "Envelope", "ErrorResponse",
+    "ResponseMeta", "SectionError", "SuccessResponse", "WriteResult",
+    # common
+    "Coding", "Page", "T", "Window",
+    # patient
+    "Patient", "PatientQuery", "PatientCreateRequest", "PatientCreateResponse",
+    "PatientReadResponse", "PatientSearchResponse", "PatientUpdateRequest",
+    "PatientUpdateResponse",
+    # clinical
+    "Allergy", "AllergyCreateRequest", "AllergyReadResponse",
+    "Condition", "ConditionCreateRequest", "ConditionReadResponse",
+    "Encounter", "EncounterReadResponse",
+    "Medication", "MedicationReadResponse",
+    "Vital", "VitalCreateRequest", "VitalReadResponse",
+    # billing / scheduling / administration
+    "Coverage", "CoverageReadResponse",
+    "Appointment", "AppointmentCreateRequest", "AppointmentReadResponse",
+    "Provider", "ProviderReadResponse",
+    # registry
+    "get_write_schema", "validated_actions",
 ]

@@ -67,6 +67,18 @@ def _pems_of(row) -> list[str]:
     return [secrets.get("private_key"), secrets.get("previous_private_key")]
 
 
+async def _row_jwks() -> list[dict]:
+    """Public keys straight from `signing_key` — one indexed query, no
+    decryption of anything."""
+    from app.core import signing
+
+    try:
+        return await signing.all_public_jwks()
+    except Exception:
+        log.warning("signing_key read failed; falling back to secrets", exc_info=True)
+        return []
+
+
 async def _all_pems() -> list[str]:
     from app.models import Connection, Member
 
@@ -96,7 +108,11 @@ async def all_known_jwks(response: Response) -> dict:
     if cached is not None:
         return cached
 
-    document = _document(await _all_pems())
+    # Rows first. The secrets blob is only consulted for connectors created
+    # before signing keys had a table of their own, so a half-migrated
+    # deployment still publishes everything.
+    jwks = await _row_jwks()
+    document = ({"keys": jwks} if jwks else _document(await _all_pems()))
     await cache.set_json(_CACHE_KEY, document, ttl=_CACHE_TTL)
     return document
 

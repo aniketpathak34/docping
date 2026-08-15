@@ -26,6 +26,7 @@ _STATIC_DIR = Path(__file__).parent / "static"
 (_STATIC_DIR / "ehr").mkdir(parents=True, exist_ok=True)
 
 from app.api import clinical, patients, system, wellknown
+from app.middleware import api_log
 from app.context import RequestCtx, set_ctx
 from app.core import cache, db, http as vendor_http, registry
 from app import admin as admin_ui
@@ -42,15 +43,29 @@ log = logging.getLogger("zbridge")
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("zbridge starting env=%s", settings.env)
-    # Create tables on boot. Fine for a single-service deploy; swap for Alembic
-    # the moment a second instance can deploy concurrently.
     from app.core.db import Base
     import app.models  # noqa: F401  — registers the tables on Base.metadata
 
-    async with db.engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    log.info("schema ready")
+    if settings.auto_create_schema:
+        # Local convenience only. It creates missing TABLES and never alters an
+        # existing one, so a new column added to a model simply will not appear
+        # — which is why anything deployed runs `alembic upgrade head` instead.
+        async with db.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        log.info("schema ready (create_all)")
+    else:
+        log.info("schema managed by alembic — run `alembic upgrade head` to deploy")
     registry.discover()   # import every folder under app/connectors/
+
+    # Keys created before `signing_key` existed live in an encrypted blob on
+    # their connection. Moving them is idempotent and must happen before the
+    # JWKS endpoint serves a request, or a vendor briefly sees an empty set.
+    try:
+        from app.core import signing
+
+        await signing.migrate_from_secrets()
+    except Exception:
+        log.warning("signing key migration skipped", exc_info=True)
     yield
     await vendor_http.close()
     await cache.close()
@@ -77,6 +92,10 @@ async def request_context(request: Request, call_next):
     safe = "".join(c for c in inbound if c.isalnum() or c in "-_")
     ctx = RequestCtx(request_id=safe) if safe else RequestCtx()
     set_ctx(ctx)
+    # Also hang it on the ASGI scope. Middleware layers each run in their own
+    # task, so a contextvar set here is NOT visible to an outer layer — but
+    # every layer shares one scope, so the object reference is.
+    request.state.ctx = ctx
 
     started = time.monotonic()
     response = await call_next(request)
@@ -125,6 +144,10 @@ async def unhandled_handler(request: Request, exc: Exception) -> ORJSONResponse:
 
 
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
+
+# Mounted after the session middleware so it sees the final status code, and
+# before the routers so every product call passes through it.
+api_log.install(app)
 
 app.include_router(system.router)
 app.include_router(wellknown.router)

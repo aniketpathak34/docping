@@ -16,3 +16,6 @@ shell:     ; docker compose exec api bash
 psql:      ; docker compose exec postgres psql -U zbridge -d zbridge
 redis:     ; docker compose exec redis redis-cli
 seed:      ; docker compose exec api python -m app.cli seed
+migrate:   ; docker compose exec api sh -c "cd /srv && alembic upgrade head"
+revision:  ; docker compose exec -u root api sh -c "cd /srv && alembic revision --autogenerate -m \"$(m)\"" && docker compose exec -u root api chown -R $$(id -u):$$(id -g) /srv/migrations
+history:   ; docker compose exec api sh -c "cd /srv && alembic history --verbose"

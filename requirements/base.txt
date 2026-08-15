@@ -13,3 +13,4 @@ itsdangerous~=2.2.0         # sqladmin session signing
 structlog~=24.4.0           # structured logs, no PHI
 cryptography~=44.0.0        # encrypt connection secrets at rest
 pyjwt~=2.10.0            # SMART Backend Services client assertions (eCW, Epic, Cerner)
+alembic~=1.14.0            # schema migrations — create_all cannot alter

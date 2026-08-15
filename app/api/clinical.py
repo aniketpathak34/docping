@@ -17,6 +17,7 @@ from fastapi import APIRouter, Path, Query
 
 from app.context import get_ctx
 from app.core import registry
+from app.core.dispatch import dispatch
 from app.schemas import Envelope, SectionError, Window
 from app.core.ports import SUMMARY_SECTIONS
 from app.errors import InvalidRequest, ZError
@@ -127,9 +128,9 @@ def _section_route(path: str, section: str, summary: str):
         end: str | None = None,
     ) -> Envelope:
         ctx = scope.ctx(member_id)
-        connector = registry.require(ctx.ehr, _SECTION_CAPS[section])
-        page = await getattr(connector, SUMMARY_SECTIONS[section])(
-            ctx, patient_id, Window(start=start, end=end)
+        page = await dispatch(
+            _SECTION_CAPS[section], ctx,
+            patient_id=patient_id, window=Window(start=start, end=end),
         )
         rctx = get_ctx()
         return Envelope(

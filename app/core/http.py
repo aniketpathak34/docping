@@ -20,6 +20,7 @@ session, a retry, or a status code it has to interpret.
 import asyncio
 import logging
 import random
+import time
 from typing import Any
 
 import httpx
@@ -177,6 +178,7 @@ async def request(
                     ehr=ctx.ehr, attempts=attempt + 1,
                 )
 
+            call_started = time.monotonic()
             try:
                 resp = await client().request(
                     method, url, params=params, json=json, data=data,
@@ -185,6 +187,11 @@ async def request(
                                           connect=settings.vendor_connect_ms / 1000),
                 )
                 body = _parse(resp)
+                # Recorded BEFORE the status check, so a vendor rejection is
+                # captured with its body — that body is the explanation, and
+                # raising first would throw it away.
+                _log_call(rctx, method, url, resp.status_code, call_started,
+                          json or data, body)
                 if resp.status_code >= 400:
                     _raise_for(resp.status_code, body, url)
 
@@ -192,6 +199,10 @@ async def request(
                 return body
 
             except httpx.TimeoutException as e:
+                # A timeout has no status, but that it was attempted at all is
+                # the fact you need — otherwise the trace simply has a gap.
+                _log_call(rctx, method, url, 0, call_started, json or data,
+                          {"_timeout_ms": budget_ms})
                 last = Timeout(
                     f"{ctx.ehr} did not respond in {budget_ms}ms.",
                     ehr=ctx.ehr, attempt=attempt + 1,
@@ -224,6 +235,20 @@ async def request(
                 await asyncio.sleep(delay)
 
     raise last or UpstreamError(f"{ctx.ehr} call failed.")
+
+
+def _log_call(rctx, method: str, url: str, status: int, started: float,
+              request_body, response_body) -> None:
+    """Attach one upstream call to the request context. Never raises."""
+    try:
+        rctx.record_vendor_call(
+            method=method, url=url, status=status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            request_body=request_body,
+            response_body=response_body,
+        )
+    except Exception:
+        pass
 
 
 def _parse(resp: httpx.Response) -> Any:

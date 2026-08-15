@@ -73,13 +73,22 @@ zbridge/
 │   ├── context.py            RequestCtx in a contextvar: request_id, tenant_id,
 │   │                         deadline. Never a global list.
 │   ├── models.py             FOUR tables. tenant, connection, api_key, job.
-│   ├── schemas/              EVERY Pydantic model, and the only place they
-│   │                         are defined. Import from the package:
-│   │                             from app.schemas import Envelope, Patient
-│   │   ├── common.py         shared building blocks (Coding, Page)
-│   │   ├── resources.py      canonical clinical shapes — read AND written
-│   │   ├── request.py        what a caller sends (filters, queries)
-│   │   └── response.py       what a caller gets back (Envelope, …)
+│   ├── schemas/              EVERY Pydantic model, laid out by DOMAIN and
+│   │                         the only place they are defined. Import from
+│   │                         the package: `from app.schemas import Patient`.
+│   │   ├── base.py           AbstractSchema, ResponseMeta, ErrorResponse,
+│   │   │                     Envelope — the transport + response contract
+│   │   ├── common.py         Coding, Page, Window (cross-domain)
+│   │   ├── registry.py       action key -> request schema, validated at the
+│   │   │                     edge before any connector runs
+│   │   ├── patient/          read.py  create.py  update.py
+│   │   ├── clinical/         allergy condition medication vital encounter
+│   │   ├── billing/          coverage.py
+│   │   ├── appointments/     appointment.py
+│   │   └── administration/   provider.py
+│   ├── middleware/
+│   │   └── api_log.py        one `api_log` row per API call — queryable
+│   │                         history, not stdout
 │   ├── security.py           API-key/JWT verify → TenantScope dependency.
 │   ├── admin.py              SQLAdmin. CRUD for the four tables, secrets masked.
 │   │

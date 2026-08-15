@@ -22,6 +22,26 @@ class RequestCtx:
     started_at: float = field(default_factory=time.monotonic)
     deadline_ms: int = field(default_factory=lambda: settings.request_deadline_ms)
 
+    # Which action the route dispatched, and the connector that served it.
+    action: str | None = None
+    ehr: str | None = None
+    # Every VENDOR call made while serving this request. The single most
+    # useful thing when a caller asks why their request failed: it is almost
+    # never our status that explains it, it is the EHR's.
+    vendor_calls: list = field(default_factory=list)
+
+    def record_vendor_call(self, *, method: str, url: str, status: int,
+                           duration_ms: int, request_body=None,
+                           response_body=None) -> None:
+        """Append one upstream call. Capped so a fan-out cannot grow unbounded."""
+        if len(self.vendor_calls) >= 20:
+            return
+        self.vendor_calls.append({
+            "method": method, "url": url, "status": status,
+            "duration_ms": duration_ms,
+            "request": request_body, "response": response_body,
+        })
+
     def remaining_ms(self) -> int:
         """Time left in this request's budget. Vendor calls are capped by it,
         so a slow vendor can never outlive the caller's patience."""

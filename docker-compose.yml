@@ -23,6 +23,8 @@ services:
       - ./pytest.ini:/srv/pytest.ini:ro
       # Read-only: the seed command reads the sandbox signing key from here.
       - ./stub:/srv/stub:ro
+      - ./migrations:/srv/migrations
+      - ./alembic.ini:/srv/alembic.ini:ro
     command: >
       uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
     restart: unless-stopped
