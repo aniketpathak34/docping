@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZBridge — one API for every EHR</title>
+<meta name="description" content="One contract, one identifier, {{ vendor_count }} EHR systems. ZBridge normalises every major EHR behind a single API.">
+<style>
+  /* ── Tokens ────────────────────────────────────────────────────────────
+     Light and clinical on purpose: the admin console is the dark instrument
+     panel, this is the thing you read. Neutrals carry a cool bias toward the
+     accent so they read as chosen rather than inherited. */
+  :root {
+    --paper:      #FBFCFE;
+    --paper-2:    #F3F6FA;
+    --card:       #FFFFFF;
+    --ink:        #0A1020;
+    --ink-2:      #33405A;
+    --muted:      #5A667C;
+    --line:       #E2E8F1;
+    --line-2:     #CBD5E4;
+
+    /* One accent. Deep clinical teal — calm, medical, and not the SaaS
+       purple or acid green every infra page reaches for. */
+    --accent:     #0E7C86;
+    --accent-ink: #0A5D65;
+    --accent-wash:#E6F4F5;
+
+    /* Reserved for ONE concept across the whole product: the member id.
+       Same rule the admin panel follows, so the two read as one system. */
+    --key:        #B45309;
+    --key-wash:   #FDF4E7;
+
+    --code-bg:    #0B1220;
+    --ok:         #10796A;
+
+    --r-sm: 8px; --r-md: 12px; --r-lg: 18px;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+            Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --shadow-sm: 0 1px 2px rgba(10,16,32,.05);
+    --shadow:    0 2px 4px rgba(10,16,32,.04), 0 12px 32px -16px rgba(10,16,32,.18);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font-family: var(--sans); font-size: 16px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
+  }
+
+  .wrap { width: min(1140px, 100% - 2.5rem); margin-inline: auto; }
+  section { padding: clamp(3.5rem, 7vw, 6.5rem) 0; }
+
+  .eyebrow {
+    font-size: .72rem; font-weight: 700; letter-spacing: .13em;
+    text-transform: uppercase; color: var(--accent); margin-bottom: .9rem;
+  }
+  h1, h2, h3 { margin: 0; letter-spacing: -.028em; text-wrap: balance; }
+  h1 { font-size: clamp(2.4rem, 6.2vw, 4.1rem); line-height: 1.04; font-weight: 700; }
+  h2 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); line-height: 1.12; font-weight: 680; }
+  h3 { font-size: 1.0625rem; font-weight: 650; letter-spacing: -.012em; }
+  .lede { font-size: clamp(1.02rem, 1.6vw, 1.18rem); color: var(--ink-2); max-width: 62ch; }
+  .sub  { color: var(--muted); max-width: 66ch; }
+
+  /* ── Nav ─────────────────────────────────────────────────────────────── */
+  header.nav {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(251,252,254,.86); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav-in { display: flex; align-items: center; gap: 1.5rem; height: 62px; }
+  .brand { display: flex; align-items: center; gap: .6rem; font-weight: 680; letter-spacing: -.02em; }
+  .brand-mark {
+    width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center;
+    background: var(--ink); color: #fff; font-family: var(--mono);
+    font-size: 14px; font-weight: 700;
+  }
+  .nav-links { display: flex; gap: 1.4rem; margin-left: auto; font-size: .9rem; color: var(--ink-2); }
+  .nav-links a:hover { color: var(--accent); }
+  @media (max-width: 760px) { .nav-links { display: none; } }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    padding: .68rem 1.15rem; border-radius: var(--r-sm);
+    font-size: .93rem; font-weight: 600; border: 1px solid transparent;
+    cursor: pointer; transition: background .16s ease, border-color .16s ease,
+                                 transform .07s ease, color .16s ease;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary { background: var(--ink); color: #fff; }
+  .btn-primary:hover { background: #16203A; }
+  .btn-ghost { border-color: var(--line-2); color: var(--ink); background: var(--card); }
+  .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm { padding: .45rem .85rem; font-size: .86rem; }
+
+  /* ── Hero ────────────────────────────────────────────────────────────── */
+  .hero { padding-top: clamp(3rem, 6vw, 5rem); padding-bottom: clamp(2.5rem, 5vw, 4rem); }
+  .hero-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: clamp(2rem, 4vw, 3.5rem); align-items: center; }
+  @media (max-width: 940px) { .hero-grid { grid-template-columns: 1fr; } }
+  .hero h1 span { color: var(--accent); }
+  .hero .lede { margin: 1.25rem 0 1.9rem; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: .7rem; }
+  .cta-note { margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+
+  /* ── Code ────────────────────────────────────────────────────────────── */
+  .code {
+    background: var(--code-bg); border-radius: var(--r-md); overflow: hidden;
+    box-shadow: var(--shadow); border: 1px solid #16203A;
+  }
+  .code-bar {
+    display: flex; align-items: center; gap: .5rem;
+    padding: .6rem .9rem; border-bottom: 1px solid #1B2740;
+    font-family: var(--mono); font-size: .72rem; color: #7C8CA8;
+  }
+  .code-bar b { color: #A8B6CE; font-weight: 600; }
+  .code pre {
+    margin: 0; padding: 1.05rem 1.15rem; overflow-x: auto;
+    font-family: var(--mono); font-size: .8rem; line-height: 1.85; color: #C6D2E4;
+  }
+  .c-verb { color: #6EE7B7; font-weight: 700; }
+  .c-path { color: #8095B4; }
+  .c-hdr  { color: #7DD3FC; }
+  .c-str  { color: #A5D6FF; }
+  .c-key  { color: #7DD3FC; }
+  .c-num  { color: #FCA5A5; }
+  .c-com  { color: #58657F; font-style: italic; }
+  /* The identifier the whole product turns on. Amber, here and nowhere else. */
+  .c-id {
+    color: #F5B458; font-weight: 700; background: rgba(245,180,88,.13);
+    border-radius: 4px; padding: .05rem .28rem; box-shadow: 0 0 0 1px rgba(245,180,88,.24);
+  }
+
+  /* ── Stat strip ──────────────────────────────────────────────────────── */
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 1px; background: var(--line); border: 1px solid var(--line);
+    border-radius: var(--r-md); overflow: hidden; margin-top: clamp(2.5rem, 5vw, 3.5rem);
+  }
+  .stat { background: var(--card); padding: 1.3rem 1.4rem; }
+  .stat-n { font-size: 1.85rem; font-weight: 700; letter-spacing: -.03em; line-height: 1; }
+  .stat-l { margin-top: .4rem; font-size: .84rem; color: var(--muted); }
+
+  /* ── Generic blocks ──────────────────────────────────────────────────── */
+  .band { background: var(--paper-2); border-block: 1px solid var(--line); }
+  .head { max-width: 60ch; margin-bottom: clamp(2rem, 4vw, 3rem); }
+  .head .sub { margin-top: .8rem; }
+
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.15rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--r-md); padding: 1.4rem; box-shadow: var(--shadow-sm);
+  }
+  .card h3 { margin-bottom: .5rem; }
+  .card p { margin: 0; color: var(--muted); font-size: .92rem; }
+  .card-ico {
+    width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+    background: var(--accent-wash); color: var(--accent); margin-bottom: .9rem;
+  }
+  .card-ico svg { width: 17px; height: 17px; }
+
+  /* ── Steps: a real sequence, so it earns its numbering ───────────────── */
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1.6rem; }
+  .step-n {
+    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--ink); color: #fff; font-size: .82rem; font-weight: 700;
+    font-family: var(--mono); margin-bottom: .85rem;
+  }
+  .step p { color: var(--muted); font-size: .92rem; margin: .45rem 0 0; }
+
+  /* ── Vendor grid ─────────────────────────────────────────────────────── */
+  .vendors {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: .6rem; margin-top: 1.8rem;
+  }
+  .vendor {
+    display: flex; align-items: center; gap: .6rem;
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--r-sm); padding: .62rem .7rem; min-width: 0;
+    transition: border-color .16s ease, box-shadow .16s ease;
+  }
+  .vendor:hover { border-color: var(--line-2); box-shadow: var(--shadow-sm); }
+  .v-logo {
+    width: 24px; height: 24px; flex: 0 0 auto; border-radius: 6px;
+    display: grid; place-items: center; background: #fff;
+    border: 1px solid var(--line); overflow: hidden;
+  }
+  .v-logo img { max-width: 17px; max-height: 17px; object-fit: contain; }
+  .v-logo span { font-size: .62rem; font-weight: 700; color: var(--muted); }
+  .v-name {
+    font-size: .82rem; font-weight: 550; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* ── Capability table ────────────────────────────────────────────────── */
+  .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); }
+  table { border-collapse: collapse; width: 100%; min-width: 540px; }
+  th, td { text-align: left; padding: .8rem 1.1rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
+  th { font-size: .72rem; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  tr:last-child td { border-bottom: 0; }
+  td code {
+    font-family: var(--mono); font-size: .8rem; background: var(--paper-2);
+    border: 1px solid var(--line); border-radius: 5px; padding: .1rem .4rem;
+  }
+
+  /* ── Split ───────────────────────────────────────────────────────────── */
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(1.5rem, 3vw, 2.6rem); align-items: center; }
+  @media (max-width: 880px) { .split { grid-template-columns: 1fr; } }
+  .checks { list-style: none; margin: 1.4rem 0 0; padding: 0; display: grid; gap: .75rem; }
+  .checks li { display: flex; gap: .65rem; align-items: flex-start; font-size: .93rem; color: var(--ink-2); }
+  .checks svg { width: 17px; height: 17px; flex: 0 0 auto; margin-top: .2rem; color: var(--accent); }
+  .checks b { color: var(--ink); font-weight: 620; }
+
+  /* ── CTA + footer ────────────────────────────────────────────────────── */
+  .cta-box {
+    background: var(--ink); color: #fff; border-radius: var(--r-lg);
+    padding: clamp(2.2rem, 5vw, 3.4rem); text-align: center;
+  }
+  .cta-box h2 { color: #fff; }
+  .cta-box p { color: #9FB0CB; max-width: 52ch; margin: .9rem auto 1.8rem; }
+  .cta-box .btn-primary { background: #fff; color: var(--ink); }
+  .cta-box .btn-primary:hover { background: #E8EDF5; }
+  .cta-box .btn-ghost { background: transparent; border-color: #2C3A57; color: #fff; }
+  .cta-box .btn-ghost:hover { border-color: #fff; color: #fff; }
+  .cta-box .cta-row { justify-content: center; }
+
+  footer { border-top: 1px solid var(--line); padding: 2.2rem 0 3rem; }
+  .foot { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+  .foot-links { display: flex; gap: 1.3rem; font-size: .88rem; color: var(--muted); }
+  .foot-links a:hover { color: var(--accent); }
+  .foot-note { font-size: .84rem; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="/">
+      <span class="brand-mark">Z</span> ZBridge
+    </a>
+    <nav class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#coverage">Coverage</a>
+      <a href="#api">API</a>
+      <a href="#reliability">Reliability</a>
+      <a href="#security">Security</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="#contact">Get in touch</a>
+  </div>
+</header>
+
+<!-- ── Hero ─────────────────────────────────────────────────────────── -->
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="eyebrow">EHR integration platform</div>
+        <h1>One API for<br><span>every EHR.</span></h1>
+        <p class="lede">
+          Every EHR authenticates differently, names fields differently and
+          breaks differently. ZBridge absorbs all of it and gives your product
+          one contract, one identifier, and one integration to maintain —
+          across {{ vendor_count }} systems.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#contact">Get in touch</a>
+          <a class="btn btn-ghost" href="#how">See how it works</a>
+        </div>
+        <p class="cta-note">
+          {{ vendor_count }} EHR systems connected · one contract across all of them.
+        </p>
+      </div>
+
+      <div class="code" aria-label="Example request and response">
+        <div class="code-bar"><b>Read a patient</b> · works identically on every EHR</div>
+<pre><span class="c-com"># The practice id is the only thing you send.</span>
+<span class="c-verb">GET</span> <span class="c-path">/v1/members/</span><span class="c-id">{{ sample_member }}</span><span class="c-path">/patients/12345</span>
+<span class="c-hdr">X-API-Key</span><span class="c-path">:</span> <span class="c-str">zbk_live_••••4f2a</span>
+
+<span class="c-com"># Same shape back, whichever EHR served it.</span>
+{
+  <span class="c-key">"data"</span>: {
+    <span class="c-key">"id"</span>: <span class="c-str">"12345"</span>,
+    <span class="c-key">"first_name"</span>: <span class="c-str">"Eleanor"</span>,
+    <span class="c-key">"last_name"</span>: <span class="c-str">"Whitfield"</span>,
+    <span class="c-key">"dob"</span>: <span class="c-str">"1962-04-18"</span>,
+    <span class="c-key">"mrn"</span>: <span class="c-str">"AH-12345"</span>
+  },
+  <span class="c-key">"meta"</span>: { <span class="c-key">"ehr"</span>: <span class="c-str">"athena"</span>, <span class="c-key">"duration_ms"</span>: <span class="c-num">86</span> }
+}</pre>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="stat-n">{{ vendor_count }}</div><div class="stat-l">EHR systems mapped</div></div>
+      <div class="stat"><div class="stat-n">{{ operation_count }}</div><div class="stat-l">Operations, one contract</div></div>
+      <div class="stat"><div class="stat-n">1</div><div class="stat-l">Identifier per call</div></div>
+      <div class="stat"><div class="stat-n">0</div><div class="stat-l">Credentials in your app</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ── Problem ──────────────────────────────────────────────────────── -->
+<section class="band" id="problem">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">The tax nobody budgets for</div>
+      <h2>Every EHR is a separate integration project.</h2>
+      <p class="sub">
+        One speaks FHIR R4, the next a proprietary JSON dialect. One wants
+        OAuth client credentials, another a signed JWT against a published
+        key set. Field names, date formats and error shapes all differ. Each
+        new customer on a new system is weeks of work before a single patient
+        record moves.
+      </p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <h3>Four ways to authenticate</h3>
+        <p>Client credentials, signed JWT assertions with a published JWKS,
+           API keys, and per-user authorization codes — often two at once on
+           the same vendor.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/></svg></div>
+        <h3>No two payloads agree</h3>
+        <p>The same allergy is a FHIR resource here and a flat record there.
+           Dates arrive in three formats. Codes arrive in four vocabularies.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div>
+        <h3>Failures are yours to absorb</h3>
+        <p>Vendor sandboxes go down, tokens expire mid-request, and one slow
+           endpoint takes your whole page with it unless you build for it.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── How ──────────────────────────────────────────────────────────── -->
+<section id="how">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">How it works</div>
+      <h2>Three steps, then never again.</h2>
+      <p class="sub">
+        Credentials are registered once per EHR application. Every clinic on
+        that application reuses them — you onboard a practice by typing its
+        name.
+      </p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="step-n">1</div>
+        <h3>Register the application</h3>
+        <p>Add your EHR app once: client id, secret or signing key, sandbox or
+           production. Credentials are encrypted before they touch the database
+           and are never shown again.</p>
+      </div>
+      <div class="step">
+        <div class="step-n">2</div>
+        <h3>Add each practice</h3>
+        <p>Give it a name and the vendor's practice identifier. No credentials —
+           they come from the application above. ZBridge returns one id for that
+           practice.</p>
+      </div>
+      <div class="step">
+        <div class="step-n">3</div>
+        <h3>Call the same endpoints</h3>
+        <p>Send that id on every request. Which EHR, which credentials, which
+           URLs and which token are all resolved from it — your code never
+           branches per vendor.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── Coverage ─────────────────────────────────────────────────────── -->
+<section class="band" id="coverage">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">Coverage</div>
+      <h2>{{ vendor_count }} systems connected.</h2>
+      <p class="sub">
+        Endpoints, authentication and field mappings are in place for every
+        system below. Whichever your customer runs, the call your product
+        makes is the same one.
+      </p>
+    </div>
+
+    <div class="vendors">
+      {% for v in vendors %}
+      <div class="vendor" title="{{ v.label }}">
+        <span class="v-logo">
+          {% if v.logo %}<img src="{{ v.logo }}" alt="" loading="lazy">
+          {% else %}<span>{{ v.initials }}</span>{% endif %}
+        </span>
+        <span class="v-name">{{ v.label }}</span>
+      </div>
+      {% endfor %}
+    </div>
+
+  </div>
+</section>
+
+<!-- ── API ──────────────────────────────────────────────────────────── -->
+<section id="api">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">The contract</div>
+      <h2>{{ operation_count }} operations. One shape.</h2>
+      <p class="sub">
+        Every response is the same envelope, and every resource the same flat
+        model — whichever system produced it. A capability an EHR does not
+        support answers instantly rather than failing halfway.
+      </p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr><th>Domain</th><th>Operations</th><th>Returns</th></tr>
+        </thead>
+        <tbody>
+          {% for row in capabilities %}
+          <tr>
+            <td><strong>{{ row.domain }}</strong></td>
+            <td>{% for a in row.actions %}<code>{{ a }}</code>{% if not loop.last %} {% endif %}{% endfor %}</td>
+            <td style="color:var(--muted)">{{ row.returns }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ── Reliability ──────────────────────────────────────────────────── -->
+<section class="band" id="reliability">
+  <div class="wrap split">
+    <div>
+      <div class="eyebrow">Reliability</div>
+      <h2>Built for vendors that go down.</h2>
+      <p class="sub">
+        EHR sandboxes fail, throttle and time out. ZBridge is designed around
+        that rather than surprised by it.
+      </p>
+      <ul class="checks">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <span><b>A deadline per request.</b> Vendor calls inherit what is left of it, so a slow EHR can never outlive your caller's patience.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <span><b>Circuit breakers per vendor.</b> A failing EHR is answered immediately instead of consuming your capacity waiting on it.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <span><b>Partial answers beat none.</b> A clinical summary returns six of seven sections with the gap named, rather than a 500.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <span><b>Writes are idempotent.</b> A timeout and retry returns the same job — never a second allergy on a live chart.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          <span><b>One token per application.</b> Two hundred practices share one refresh, single-flighted so a cold start cannot stampede the vendor.</span></li>
+      </ul>
+    </div>
+    <div class="code" aria-label="Partial response example">
+      <div class="code-bar"><b>Clinical summary</b> · one section failed, five returned</div>
+<pre>{
+  <span class="c-key">"data"</span>: {
+    <span class="c-key">"allergies"</span>:   [ <span class="c-com">…</span> ],
+    <span class="c-key">"medications"</span>: [ <span class="c-com">…</span> ],
+    <span class="c-key">"conditions"</span>:  [ <span class="c-com">…</span> ],
+    <span class="c-key">"encounters"</span>:  [ <span class="c-com">…</span> ],
+    <span class="c-key">"coverages"</span>:   [ <span class="c-com">…</span> ]
+  },
+  <span class="c-key">"partial"</span>: [{
+    <span class="c-key">"section"</span>:   <span class="c-str">"vitals"</span>,
+    <span class="c-key">"type"</span>:      <span class="c-str">"upstream_timeout"</span>,
+    <span class="c-key">"retryable"</span>: <span class="c-num">true</span>
+  }],
+  <span class="c-key">"meta"</span>: { <span class="c-key">"degraded"</span>: <span class="c-num">true</span> }
+}</pre>
+    </div>
+  </div>
+</section>
+
+<!-- ── Security ─────────────────────────────────────────────────────── -->
+<section id="security">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">Security</div>
+      <h2>Built for data that matters.</h2>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <h3>Credentials encrypted at rest</h3>
+        <p>Client secrets and private keys are encrypted before they reach the
+           database, and are never returned by any endpoint or rendered in the
+           admin.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 8.3-8.3M17 6l3 3M14 9l3 3"/></svg></div>
+        <h3>Keys never leave the bridge</h3>
+        <p>For vendors on SMART Backend Services, ZBridge generates the keypair
+           and publishes only the public half. Nobody pastes a private key into
+           a form.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8.6 8 9.9 4.6-1.3 8-4.9 8-9.9V6l-8-3Z"/></svg></div>
+        <h3>Tenant isolation by construction</h3>
+        <p>Scope is read from the API key and nowhere else — never a request
+           body, path or header. One customer cannot name another's practice.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></div>
+        <h3>Both sides of every call logged</h3>
+        <p>What you sent us and what we sent the EHR — with the vendor's own
+           status and response — so a failed integration has an answer, not a
+           guess.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <h3>No PHI in logs</h3>
+        <p>Application logs carry request ids, organisation and practice — never
+           clinical content. Traces answer "which call" without exposing whose.</p>
+      </div>
+      <div class="card">
+        <div class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+        <h3>Sandbox and production separated</h3>
+        <p>Credentials only authenticate in the environment they were issued
+           for, and production connectors are marked everywhere they appear.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── CTA ──────────────────────────────────────────────────────────── -->
+<section id="contact">
+  <div class="wrap">
+    <div class="cta-box">
+      <h2>Stop writing the same integration.</h2>
+      <p>
+        Point one API key at ZBridge and read a patient from any connected EHR
+        in minutes — the same call, whichever system your customer runs.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#contact">Get in touch</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot">
+    <div class="brand"><span class="brand-mark">Z</span> ZBridge</div>
+    <div class="foot-links">
+      <a href="#how">How it works</a>
+      <a href="#coverage">Coverage</a>
+      <a href="#api">API</a>
+      <a href="#security">Security</a>
+    </div>
+    <div class="foot-note">{{ vendor_count }} EHRs · {{ operation_count }} operations · one contract</div>
+  </div>
+</footer>
+
+</body>
+</html>

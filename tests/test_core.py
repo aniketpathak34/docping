@@ -377,18 +377,23 @@ async def test_health_result_invalidates_the_config_cache():
 # ── admin templates must survive the host grid ──────────────────────────
 
 def _templates():
-    """Every PAGE template.
+    """Every ADMIN page template.
 
-    Files starting with `_` are partials — macros and includes with no page
-    wrapper of their own, by design. Holding them to a page's layout rules
-    would only force a fake wrapper into a fragment that is never rendered
-    on its own.
+    The rule these are held to — overriding sqladmin's `.row-deck` flex — only
+    applies to pages rendered INSIDE sqladmin's shell, so membership is decided
+    by whether a file extends that layout. Partials (`_ehr_mark.html`) and
+    standalone documents (`home.html`, which ships its own `<html>`) are
+    neither, and forcing a fake wrapper into them would be cargo cult.
     """
     import pathlib
 
     d = pathlib.Path(__file__).parent.parent / "app" / "templates"
-    return {p.stem: p.read_text()
-            for p in d.glob("*.html") if not p.name.startswith("_")}
+    out = {}
+    for path in d.glob("*.html"):
+        text = path.read_text()
+        if 'extends "sqladmin/layout.html"' in text:
+            out[path.stem] = text
+    return out
 
 
 async def test_page_wrappers_override_the_row_deck_flex():

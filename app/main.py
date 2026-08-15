@@ -25,7 +25,7 @@ from starlette.middleware.sessions import SessionMiddleware
 _STATIC_DIR = Path(__file__).parent / "static"
 (_STATIC_DIR / "ehr").mkdir(parents=True, exist_ok=True)
 
-from app.api import clinical, patients, system, wellknown
+from app.api import clinical, home, patients, system, wellknown
 from app.middleware import api_log
 from app.context import RequestCtx, set_ctx
 from app.core import cache, db, http as vendor_http, registry
@@ -149,6 +149,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 # before the routers so every product call passes through it.
 api_log.install(app)
 
+app.include_router(home.router)
 app.include_router(system.router)
 app.include_router(wellknown.router)
 app.include_router(patients.router)
@@ -161,6 +162,8 @@ admin_ui.mount(app)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 
-@app.get("/", include_in_schema=False)
+# `/` is the marketing home page, served by app/api/home.py. The old JSON
+# index moved here so a machine probing the root still gets something useful.
+@app.get("/index.json", include_in_schema=False)
 async def root() -> dict:
     return {"service": "zbridge", "docs": "/docs", "health": "/healthz"}
